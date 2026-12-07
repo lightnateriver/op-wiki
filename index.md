@@ -1,6 +1,6 @@
 # op-wiki 总路由索引
 
-> **Agent 检索协议**：先按问题症状与优化粒度在本页定位 **1–3 篇**最相关文档再读取；回答前必须核对目标文档的 `hardware`、`stack`、`bottleneck` 前提以及「何时别用」章节。
+> **Agent 检索协议**：先按症状与粒度在本页定位（或运行 `python scripts/query_kb.py --domain ... --arch ... --outcome ...` 精确过滤），再只读取 **1–3 篇**最相关文档；回答前必须核对 `model_arch`、`hardware`、`stack`、`bottleneck` 前提及「何时别用与无收益场景」。
 
 ---
 
@@ -57,4 +57,12 @@
 
 ## L4 实证案例与压测卡片（Cases）
 
-- [实证案例总表（`cases/index.md`）](cases/index.md) — 按硬件、框架版本、瓶颈类型检索具体 Benchmark 收益与踩坑复盘。
+- [实证案例总表（`cases/index.md`）](cases/index.md) — 按模型架构、硬件、框架版本、瓶颈与 `outcome`（含 `no-gain`）检索真实 Benchmark 与踩坑复盘。
+
+---
+
+## 统一探测工具与自动化脚本（Probes & Scripts）
+
+- [统一基线与 Profiling 探测包（`probes/README.md`）](probes/README.md) — 环境拓扑指纹、短窗口 Nsight 清单、DataLoader 裸吞吐二分脚本。
+- 条件精确筛选：`python scripts/query_kb.py --help`
+- 结构与溯源校验：`python scripts/check_kb.py`

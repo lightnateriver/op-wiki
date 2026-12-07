@@ -1,14 +1,8 @@
 # op-wiki — 推理优化与数据管线优化知识库
 
-这是一个基于 **LLM Wiki（编译型知识库）** 范式搭建的个人工程优化知识库，专注于 **模型推理优化**、**数据管线优化** 与 **底层系统性能调优**。
+这是一个基于 **LLM Wiki（编译型知识库）** 与 **CoALA 记忆分层（Semantic + Episodic + Procedural）** 搭建的个人工程优化知识库，专注于 **模型推理优化**、**数据管线优化** 与 **底层系统性能调优**。
 
-核心进化闭环：**实战查库 → 验证调优 → 有效优化沉淀「适用前提」+ 无收益/负优化反哺「何时别用与无收益场景」→ 定期巡检淘汰过时结论。**
-
-## 仓库作用
-
-1. **沉淀带边界的工程经验**：每条优化显式绑定瓶颈类型、硬件、框架版本、观测指标、无收益场景与副作用，避免跨模型/跨硬件盲套。
-2. **形成可复用的排查决策树（L0 Playbooks）**：遇到 GPU 利用率低、TTFT/TPOT 抖动、DataLoader 饿死 GPU 时按症状树二分定位，并不断吸收误判教训。
-3. **支持跨项目、跨机器交给任意 Agent 自动收割演进**：规则、模板、作业流 Skill 与校验脚本全部自包含在仓库内，任何 Agent 读取 `AGENTS.md` 即可按规矩查库与合入成果。
+核心进化闭环：**统一口径测基线（`probes/`）→ 查库定位（`index.md` / `query_kb.py`）→ 验证调优 → 正向收益沉淀「适用前提」+ 无收益/负优化反哺「何时别用与无收益场景」→ CI 与定期巡检防腐化。**
 
 ## 目录总览（按 L0–L4 粒度分层）
 
@@ -16,12 +10,13 @@
 op-wiki/
 ├── AGENTS.md                 # Agent 总契约（自动发现，定义核心红线与入口）
 ├── CLAUDE.md                 # Claude Code 转发入口
+├── .github/workflows/lint.yml# GitHub Actions CI（push/PR 自动跑 check_kb.py）
 ├── .agents/                  # Agent 约束与工作流目录
-│   ├── rules/                # 落位分类与拆解规则 & 写作与脱敏规范
+│   ├── rules/                # 落位分类与拆解规则 & 写作、防伪归因与脱敏规范
 │   └── skills/               # kb-harvest / kb-ingest / kb-lint / kb-query
 ├── index.md                  # 总路由表（Agent 检索第一站）
 ├── log.md                    # 知识库变更日志
-├── raw/                      # 原始素材投喂区（只增不改）
+├── raw/                      # 原始素材与交接草稿投喂区（只增不改）
 ├── playbooks/                # L0 诊断决策树（症状 -> 瓶颈定性 + 常见误判）
 ├── wiki/                     # L1–L3 核心优化知识（人机共读，持续归并）
 │   ├── concepts/             # 跨框架不变的底层硬原理
@@ -29,36 +24,70 @@ op-wiki/
 │   ├── data-pipeline/        # 数据管线优化（存储布局 / 并发预取 / 解码零拷贝）
 │   └── system/               # Profiling、硬件拓扑、网络通信、Linux IO 基础
 ├── cases/                    # L4 单项实证、多步消融与无收益/回滚复盘卡片
+├── probes/                   # 统一口径的可执行基线与 Profiling 探测工具
 ├── templates/                # 四类标准文档模板
 └── scripts/
-    └── check_kb.py           # 零依赖结构校验脚本（Frontmatter、边界章节、孤立文件、死链）
+    ├── check_kb.py           # 零依赖结构与 verified 溯源门禁校验
+    └── query_kb.py           # 零依赖多条件精确筛选 CLI（防 Context Rot）
 ```
 
 ---
 
-## 日常 4 种用法
+## 万能收割 Prompt（发给「已完成优化任务的旧 Session」）
 
-### 1. 专项优化 1–2 天后，让 Agent 自动收割合入（最核心用法 · `kb-harvest`）
-你在任何机器/业务仓库优化完一个模型或数据管线后，直接把本仓库路径或 URL 交给那个 Agent，复制下面这句口令即可：
+### 推荐版：两阶段交接（适合跑了 1–2 天、上下文很长的旧 Session，彻底防 Context Rot）
 
-> 请读取我的知识库仓库 `<op-wiki 路径或 https://github.com/lightnateriver/op-wiki>` 中的 `AGENTS.md`、`.agents/rules/` 和 `.agents/skills/kb-harvest/SKILL.md`。  
-> 结合我们这两天的优化过程（含 `git log`/实验记录，以及**试过但没有收益或回滚的项**），完成脱敏与去噪：  
-> 1）先给我一份入库拆解提案表（1 篇多步消融案例 + 需合并/反哺无收益边界的通用 Wiki 项 + 丢弃的业务噪音）；  
-> 2）我确认后再落盘写入、同步更新索引与 `log.md`，并运行 `python scripts/check_kb.py` 确认 0 errors，不要自动 push。
+**第一步 — 发给刚干完活的旧 Session（只做脱敏事实盘点，输出交接草稿）：**
 
-### 2. 单篇论文 / 博客 / 零散踩坑入库（`kb-ingest`）
-> 「按 `kb-ingest` 规范把这份资料整理进 `op-wiki`。」
+```text
+我们的这轮优化任务告一段落。趁当前代码改动、终端日志和实验记忆还在，请帮我整理一份结构化、已脱敏的「优化复盘交接草稿」，供后续合入我的性能知识库 op-wiki（https://github.com/lightnateriver/op-wiki）。
 
-### 3. 单独记录“按知识库试了某项优化，但在这个模型上没收益”
-> 「刚才按 `op-wiki` 试了 XX 优化，在当前模型上没有性能提升（附上实测指标与原因），请按 `AGENTS.md` 规则补写到对应 `wiki/` 的无收益场景，并记录一份 `outcome: no-gain` 案例。」
+严格要求：
+1. **先盘全、不遗漏**：结合本轮对话历史、git log/git diff 和实测日志，把所有尝试过的优化项全部列出来，分成 4 桶：
+   - 有效保留项（Gain）
+   - 试过但无明显收益项（No-Gain，必须保留！说明在这个模型/负载/硬件下为什么没收益）
+   - 负优化或回滚项（Failed / Reverted，写清副作用或失败根因）
+   - 纯业务 bugfix / 胶水代码噪音（标记丢弃，不进入通用知识）
+2. **严守归因诚实（防伪归因）**：逐项标明是「单变量对照」「Profiler直接证据」还是「多变量联合改动（未单独拆测）」；没有实测数字的项不要编造，标明缺失。
+3. **写清完整前提**：给出模型架构（dense/moe/vlm/diffusion/data-only）、参数量级、输入输出长度或样本大小、并发/Batch、硬件卡型与拓扑、精确框架版本，以及 Before/After 的成组指标（延迟 + 吞吐 + 显存/CPU + 精度/稳定性）。
+4. **严格脱敏**：移除所有内网 IP/域名、主机名、密钥 Token、私有绝对路径、内部项目代号和私有业务源码，只保留泛化画像与关键参数/算法思路。
+5. **输出方式**：直接输出完整的 Markdown 交接草稿（如果当前环境能访问 op-wiki 本地路径，请直接保存为 `op-wiki/raw/YYYY-MM-DD-<domain>-handoff-<slug>.md`；不要在这个长会话里直接改 wiki/ 和 index.md）。
+```
 
-### 4. 定期巡检防腐化（`kb-lint`）
-> 「执行 `kb-lint` 巡检。」（脚本校验结构 + LLM 审查冲突与过期技巧）
+**第二步 — 开一个全新干净的 Session，发下面 2 行完成精准入库：**
+
+```text
+请读取 op-wiki（本地路径或 https://github.com/lightnateriver/op-wiki）里的 AGENTS.md、.agents/rules/ 和 .agents/skills/kb-harvest/SKILL.md，结合这份交接草稿（raw/YYYY-MM-DD-xxx.md 或下方粘贴内容）执行收割：
+1）先输出入库拆解提案表（1 篇多步消融 Case + 需合并或反哺无收益边界的 Wiki 项 + 丢弃的噪音）；
+2）等我确认后再落盘写入、同步更新索引与 log.md，并跑 `python scripts/check_kb.py` 确认 0 errors，不要自动 push。
+```
 
 ---
 
+### 快捷版：一步到位（适合半天内的短任务、当前 Session 上下文还很清爽时）
+
+```text
+请读取我的私有性能知识库 op-wiki（本地路径或 https://github.com/lightnateriver/op-wiki）中的 AGENTS.md、.agents/rules/ 和 .agents/skills/kb-harvest/SKILL.md。
+基于我们这次优化的全部过程（含 git log/diff、压测数据，以及试过但没有收益或回滚的项），按仓库约束完成脱敏、去噪与收割：
+1）严格区分「单变量实证」与「联合改动」，不把未拆测的联合改动标成 wiki 里的 verified 规律；
+2）先输出「入库拆解提案表」（1 篇多步消融 Case + 合并/反哺无收益边界的 Wiki 项 + 丢弃的业务噪音），等我确认后再改文件；
+3）落盘后同步更新 index.md、cases/index.md、log.md，并运行 `python scripts/check_kb.py` 确保 0 errors，展示 `git diff --stat`，不要自动 push。
+```
+
+---
+
+## 日常常用命令速查
+
+```bash
+# 按模型架构、瓶颈、硬件或无收益反例精确查库（只返紧凑指针表，不撑爆上下文）
+python scripts/query_kb.py --domain inference --arch moe --outcome no-gain
+python scripts/query_kb.py --domain data-pipeline --bottleneck io-bound
+python scripts/query_kb.py --hardware H100 -q "cuda graph"
+
+# 每次入库或巡检后跑确定性结构校验
+python scripts/check_kb.py
+```
+
 ## 本地可视化与后续扩容
 - **可视化阅读与双链图谱**：直接用 **Obsidian** 打开本仓库根目录即可。
-- **超过 120 篇后的平滑扩容**：
-  1. 将 `wiki/inference/`、`wiki/data-pipeline/` 各自拆出二级 `index.md`；
-  2. 挂载本地混合检索工具 **QMD**（`qmd collection add . --name op-wiki` + `qmd mcp`）提供 BM25 + 向量 + Rerank 兜底检索，底层 Markdown 结构零改动。
+- **超过 120 篇后的平滑扩容**：拆二级 `index.md` + 挂载本地 **QMD**（`qmd collection add . --name op-wiki` + `qmd mcp`），底层 Markdown 结构零改动。

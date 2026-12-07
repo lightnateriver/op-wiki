@@ -15,6 +15,8 @@ sources: []
 > **核心铁律**：不要靠直觉直接调参；先收集基线指标，再把问题二分到 **排队 / Prefill / Decode / 通信 / CPU调度 / 显存容量** 中的具体一类，再选最低风险的优化粒度。
 
 ## 0. 开查前必收基线信息
+> 统一采集口径参见 [`probes/env-topology.sh`](../probes/env-topology.sh) 与 [`probes/inference-profile-checklist.md`](../probes/inference-profile-checklist.md)。
+
 - **硬件与拓扑**：卡型、卡数、NVLink/PCIe 互联、显存容量与 HBM 带宽。
 - **软件栈**：推理引擎与精确版本、CUDA/PyTorch/NCCL 版本、完整启动命令与量化配置。
 - **负载画像**：输入/输出 Token 长度分布（P50/P95/P99）、并发数/QPS、Prefix 命中率、是否开启流式输出或 Speculative Decoding。

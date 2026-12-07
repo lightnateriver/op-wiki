@@ -15,6 +15,8 @@ sources: []
 > **核心铁律**：用 **“替换假数据（Synthetic / Cached Batch）”** 5 分钟内做完二分——先证明慢在数据管线而不是 GPU 计算，再沿 **存储 IO → 反序列化/解码 → CPU 变换 → 进程间传输（SHM/IPC） → H2D 拷贝** 逐段定位。
 
 ## 0. 开查前必收基线信息
+> 统一采集口径参见 [`probes/env-topology.sh`](../probes/env-topology.sh) 与 [`probes/dataloader_probe.py`](../probes/dataloader_probe.py)。
+
 - **数据形态与存储**：样本平均大小、文件数（是否百万小文件）、格式（Parquet / WebDataset tar / Arrow / 散落 jpg+json）、存储介质（本地 NVMe / 分布式文件系统 / 对象存储）。
 - **管线栈**：框架与版本（PyTorch DataLoader / Ray Data / Mosaic Streaming / DALI 等）、`num_workers`、`prefetch_factor`、`pin_memory`、`persistent_workers`、是否多卡 DDP/FSDP。
 - **硬件资源**：每卡可分到的 CPU 物理核数、宿主机内存与 `/dev/shm` 大小、网卡/磁盘理论带宽上限。

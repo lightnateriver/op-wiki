@@ -3,6 +3,7 @@ title: "<案例标题，例如：某 14B 推理模型 2 天多步调优复盘 / 
 domain: inference # inference | data-pipeline | system
 granularity: L4
 bottleneck: [memory-bw]
+model_arch: dense # dense | moe | vlm | diffusion | audio | data-only | any
 hardware: "<脱敏后的具体卡型与机器规格，如 8x H100-80G-SXM>"
 stack: "<精确框架与版本，如 vLLM 0.x + CUDA 12.x + PyTorch 2.x>"
 workload: "<脱敏后的模型架构/规模与负载，如 14B Dense, in=2k, out=512, concurrency=64>"
@@ -22,12 +23,13 @@ sources: []
 - 关键 Profiler / 监控摘要（说明为什么判断初始瓶颈在这里，以及调优过程中瓶颈是否发生了转移）。
 
 ## 分步消融与收益记录（单项实验只填 Baseline + Step 1）
+> 若某一步同时改了多个优化项且未单独拆测，必须在「归因类型」标明 `联合改动`（不得直接升格为单项 `verified` 通用规律）。
 
-| 步骤 | 优化项（粒度） | 关键变更（脱敏参数/思路） | 关键指标 1（如 TTFT） | 关键指标 2（如 TPOT/吞吐） | 副作用（显存/精度/CPU） | 结论 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Step 0 | Baseline | 初始配置 | | | | 基线 |
-| Step 1 | _优化项 A（L2）_ | | | | | 保留 |
-| Step 2 | _优化项 B（L3）_ | | | | | 保留 |
+| 步骤 | 优化项（粒度） | 归因类型（`单变量` / `Profiler实证` / `联合改动`） | 关键变更（脱敏参数/思路） | 关键指标 1（如 TTFT） | 关键指标 2（如 TPOT/吞吐） | 副作用（显存/精度/CPU） | 结论 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Step 0 | Baseline | 基线 | 初始配置 | | | | 基线 |
+| Step 1 | _优化项 A（L2）_ | `单变量` | | | | | 保留 |
+| Step 2 | _优化项 B（L3）_ | `联合改动` | | | | | 保留 |
 
 ## 尝试但无收益 / 失败回滚记录（No-Gain & Reverted Attempts）
 > **同等重要**：记录本次参考知识库或尝试过、但在此模型/负载下**无提升、负优化或回滚**的项，用来持续校准 `wiki/` 的适用边界。

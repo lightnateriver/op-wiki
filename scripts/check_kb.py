@@ -3,10 +3,13 @@
 
 Checks:
 1. Required YAML frontmatter fields and enum values for all managed Markdown docs.
-2. Presence of a '何时别用' / 'When NOT to use' / '无收益' section in L1-L3 technique docs.
-3. No broken local Markdown links in index.md and cases/index.md (and linked sub-indexes).
-4. No orphan managed docs missing from index.md (or linked sub-indexes) / cases/index.md.
-5. Freshness warning for non-concept, non-deprecated docs older than 180 days.
+2. Valid model_arch enum values when model_arch is specified.
+3. Anti-hallucination provenance gate: wiki/ docs marked status=verified must cite
+   non-empty sources or link to a case/raw file.
+4. Presence of a '何时别用' / 'When NOT to use' / '无收益' section in L1-L3 technique docs.
+5. No broken local Markdown links in index.md and cases/index.md (and linked sub-indexes).
+6. No orphan managed docs missing from index.md (or linked sub-indexes) / cases/index.md.
+7. Freshness warning for non-concept, non-deprecated docs older than 180 days.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ VALID_DOMAINS = {"concepts", "inference", "data-pipeline", "system"}
 VALID_GRANULARITIES = {"L0", "L1", "L2", "L3", "L4", "concept"}
 VALID_STATUSES = {"verified", "seed", "hypothesis", "deprecated"}
 VALID_OUTCOMES = {"success", "partial", "no-gain", "failed", "reverted"}
+VALID_ARCHES = {"dense", "moe", "vlm", "diffusion", "audio", "data-only", "any"}
 MANAGED_DIRS = ("playbooks", "wiki", "cases")
 EXCLUDED_FILENAMES = {"index.md", "README.md"}
 
@@ -31,6 +35,7 @@ NOT_TO_USE_RE = re.compile(
     r"^##+\s+.*(何时别用|When\s+NOT\s+to\s+use|无收益|No-Gain|副作用|反例)",
     re.IGNORECASE | re.MULTILINE,
 )
+EVIDENCE_LINK_RE = re.compile(r"\((?:\.\./)*(?:cases|raw)/[^)]+\.md\)")
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str]:
@@ -59,6 +64,20 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str]:
 
     body = "\n".join(lines[end_idx + 1 :])
     return meta, body
+
+
+def parse_list_field(raw: str) -> list[str]:
+    if not raw:
+        return []
+    cleaned = raw.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    items = []
+    for part in cleaned.split(","):
+        p = part.strip().strip("'\"")
+        if p:
+            items.append(p)
+    return items
 
 
 def extract_local_md_links(md_path: Path) -> list[Path]:
@@ -159,6 +178,13 @@ def main() -> int:
             else:
                 status_counts[status] = status_counts.get(status, 0) + 1
 
+        arch_items = parse_list_field(meta.get("model_arch", ""))
+        for arch in arch_items:
+            if arch.lower() not in VALID_ARCHES:
+                errors.append(
+                    f"{rel}: invalid model_arch '{arch}' (expected one of {sorted(VALID_ARCHES)})"
+                )
+
         updated = meta.get("updated", "")
         if updated:
             if not DATE_RE.match(updated):
@@ -196,6 +222,16 @@ def main() -> int:
             errors.append(
                 f"{rel}: L1-L3 optimization doc must include a '何时别用与无收益场景 / When NOT to use' section"
             )
+
+        # Anti-hallucination provenance gate for verified L1-L3 wiki entries
+        if rel.startswith("wiki/") and granularity in {"L1", "L2", "L3"} and status == "verified":
+            sources_list = parse_list_field(meta.get("sources", ""))
+            has_evidence_link = bool(EVIDENCE_LINK_RE.search(body))
+            if not sources_list and not has_evidence_link:
+                errors.append(
+                    f"{rel}: status=verified L1-L3 wiki doc must cite non-empty 'sources' "
+                    f"or link to a case/raw provenance doc (anti-hallucination gate)"
+                )
 
     print(f"op-wiki check summary: {len(managed_files)} managed doc(s) scanned")
     if status_counts:

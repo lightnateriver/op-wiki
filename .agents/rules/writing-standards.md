@@ -18,6 +18,7 @@ description: op-wiki 写作与质量约束：规定 YAML Frontmatter Schema、�
 | `domain` | 必填 | `concepts` \| `inference` \| `data-pipeline` \| `system` | 所属知识域 |
 | `granularity` | 必填 | `L0` \| `L1` \| `L2` \| `L3` \| `L4` \| `concept` | 所属优化粒度 |
 | `bottleneck` | 建议必填 | 数组，元素取自：`compute`, `memory-bw`, `cpu-bound`, `io-bound`, `comm`, `memory-cap`, `launch-bound` | 针对的主导瓶颈类型 |
+| `model_arch` | 建议必填 | 单值或数组，元素取自：`dense`, `moe`, `vlm`, `diffusion`, `audio`, `data-only`, `any` | 适用的模型架构/数据形态（用于跨模型精确筛选与无收益边界定位） |
 | `hardware` | L1–L4 必填 | 字符串（如 `"8x H100-80G-SXM"` 或 `"通用 NVIDIA GPU"`） | 结论适用的硬件范围 |
 | `stack` | L1–L4 必填 | 字符串（如 `"vLLM >= 0.x / PyTorch 2.x"`） | 适用的框架与版本范围 |
 | `status` | 必填 | `verified` \| `seed` \| `hypothesis` \| `deprecated` | 可信度与生命周期状态 |
@@ -81,14 +82,18 @@ description: op-wiki 写作与质量约束：规定 YAML Frontmatter Schema、�
 
 ---
 
-## 5. 性能优化内容通用红线
+## 5. 防「精装伪归因」与性能优化通用红线
 
-1. **禁止无前提夸大收益**：所有收益数字必须附带硬件、框架版本与负载前提。
-2. **指标必须成组记录**：
+1. **禁止多变量冒充单变量归因（防精装幻觉）**：
+   - 只有经过**单变量控制对比**或具备**直接 Profiler 证据**的结论，才能在 `wiki/` 标为 `status: verified`；
+   - `scripts/check_kb.py` 强制门禁：凡是 `status: verified` 的 L1–L3 `wiki/` 文档，必须在 `sources` 非空或正文链接到对应 `cases/` / `raw/` 溯源文档；
+   - 若某次调优同时改了多个变量且未拆开测，只记入 `cases/` 并明确标为 **「联合改动，未单独拆因」**，禁止将其升格为单项 `verified` 通用规律。
+2. **禁止无前提夸大收益**：所有收益数字必须附带硬件、框架版本、模型架构与负载前提。
+3. **指标必须成组且同口径记录**（参见 `probes/` 统一采集清单）：
    - 推理优化同时关注 **延迟（TTFT / TPOT）+ 吞吐 + 显存 + 精度影响**；
-   - 数据管线优化同时关注 **`data_time`/吞吐 + CPU 利用率 + 内存/`/dev/shm` + 多卡扩展性**。
-3. **重决策边界，轻教科书背景**：少抄概念定义，多写判断依据、参数联动、实测数据和反例。
-4. **控制单篇篇幅**：单篇 `wiki/` 建议 **60–220 行**，保持高信息密度。
+   - 数据管线优化同时关注 **`data_time`（P50/P99）/吞吐 + CPU 利用率 + 内存/`/dev/shm` + 多卡扩展性**。
+4. **重决策边界，轻教科书背景**：少抄概念定义，多写判断依据、参数联动、实测数据和反例。
+5. **控制单篇篇幅**：单篇 `wiki/` 建议 **60–220 行**，保持高信息密度，防止读取时造成 Context Rot。
 
 ---
 

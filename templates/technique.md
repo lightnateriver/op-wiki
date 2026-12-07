@@ -3,6 +3,7 @@ title: "<优化技术名称，例如：Chunked Prefill 与 Continuous Batching>"
 domain: inference # inference | data-pipeline | system
 granularity: L2 # L1 | L2 | L3
 bottleneck: [memory-bw] # compute | memory-bw | cpu-bound | io-bound | comm | memory-cap | launch-bound
+model_arch: [dense, moe] # dense | moe | vlm | diffusion | audio | data-only | any
 hardware: "通用 GPU（如 A100/H100）" # 适用硬件范围
 stack: "vLLM >= 0.x / SGLang >= 0.x" # 适用框架与版本范围
 status: hypothesis # verified | seed | hypothesis | deprecated
