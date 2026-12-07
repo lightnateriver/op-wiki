@@ -29,12 +29,13 @@ description: >-
 4. 可量化的前后指标与副作用/反例（When NOT to use）；
 5. 可信度状态：用户亲测有数据 → `verified`；仅论文/网文未自测 → `hypothesis`。
 
-### Step 3：先读 `index.md` 查重，决定“合并”还是“新建”
+### Step 3：先读 `index.md` 查重，决定“合并”还是“新建”（含新硬件检查）
 1. 读取根目录 `index.md`（案例类同时读 `cases/index.md`）。
-2. 检查是否已存在同主题文档：
-   - **已存在**：读取旧文档，将新证据、新版本变化、新反例**直接融合进旧文档**；若存在结论冲突，显式写清版本/硬件分界，并更新 `updated` 日期。
+2. **新硬件检查**：若素材涉及 `wiki/hardware/` 尚未收录的芯片或 CPU 平台，按 `.agents/rules/placement-and-taxonomy.md` 第 3 节与 `templates/hardware.md` 新建硬件档案卡并登记到 `index.md`（严禁编造未确认的硬件规格）。
+3. 检查是否已存在同主题文档：
+   - **已存在**：读取旧文档，将新证据、新硬件差异、新版本变化、新反例**直接融合进旧文档**；若存在结论冲突，显式写清硬件/版本分界，并更新 `updated` 日期。
    - **不存在**：按 `templates/` 中对应模板新建文件（文件名严格 `kebab-case`）。
-3. **案例与通用知识联动**：如果这次入库是一次实证调优/踩坑（写入 `cases/YYYY-MM-DD-<slug>.md`），检查是否需要同步补充或更新对应 `wiki/` 技术文档以及 `playbooks/` 中的症状分流表。
+4. **案例与通用知识联动**：如果这次入库是一次实证调优/无收益复盘（写入 `cases/YYYY-MM-DD-<slug>.md`），同步更新对应 `wiki/` 技术文档（含多硬件矩阵与「何时别用与无收益场景」）以及 `playbooks/` 中的症状分流表。
 
 ### Step 4：同步更新索引与溯源标记
 1. 若新建了 `wiki/` 或 `playbooks/` 文档，在 `index.md` 对应粒度区块添加一行路由说明（含适用症状/边界与 `status`）；若修改了旧文档状态（如 `hypothesis` → `verified` 或 `deprecated`），同步更新 `index.md` 中的状态标记。

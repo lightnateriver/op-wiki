@@ -1,93 +1,83 @@
-# op-wiki — 推理优化与数据管线优化知识库
+# op-wiki — 异构多硬件推理、数据管线与系统性能优化知识库
 
-这是一个基于 **LLM Wiki（编译型知识库）** 与 **CoALA 记忆分层（Semantic + Episodic + Procedural）** 搭建的个人工程优化知识库，专注于 **模型推理优化**、**数据管线优化** 与 **底层系统性能调优**。
+这是一个基于 **LLM Wiki（编译型知识库）** 与 **CoALA 记忆分层（Semantic + Episodic + Procedural）** 搭建的个人工程优化知识库，全栈覆盖：
+- **异构加速卡**：Ascend NPU（`910b` / `910c` / `950`）、NVIDIA GPU（`5090` / `h100` / `gb300`）及未来按规范自动接入的任意新硬件；
+- **Host 与操作系统层**：x86_64 / ARM64（鲲鹏 / Grace）CPU、NUMA、内存分配器与页大小、Linux 内核/IO/网络与容器 cgroup；
+- **业务优化域**：模型推理优化、数据管线优化、系统与底层性能调优。
 
-核心进化闭环：**统一口径测基线（`probes/`）→ 查库定位（`index.md` / `query_kb.py`）→ 验证调优 → 正向收益沉淀「适用前提」+ 无收益/负优化反哺「何时别用与无收益场景」→ CI 与定期巡检防腐化。**
+核心进化闭环：**全栈统一采基线（`probes/`）→ 硬件卡 + 条件筛选查库（`query_kb.py`）→ 验证调优 → 正向收益沉淀「适用前提」+ 无收益/负优化反哺「何时别用与无收益场景」+ 新硬件自动建卡 → CI 门禁防腐化。**
 
-## 目录总览（按 L0–L4 粒度分层）
+## 目录总览
 
 ```text
 op-wiki/
-├── AGENTS.md                 # Agent 总契约（自动发现，定义核心红线与入口）
+├── AGENTS.md                 # Agent 总契约（读写红线、跨硬件降级、新硬件接入与 Push 规则）
 ├── CLAUDE.md                 # Claude Code 转发入口
 ├── .github/workflows/lint.yml# GitHub Actions CI（push/PR 自动跑 check_kb.py）
-├── .agents/                  # Agent 约束与工作流目录
-│   ├── rules/                # 落位分类与拆解规则 & 写作、防伪归因与脱敏规范
+├── .agents/
+│   ├── rules/                # 落位分类与新硬件接入规则 & 写作、防伪归因与脱敏规范
 │   └── skills/               # kb-harvest / kb-ingest / kb-lint / kb-query
-├── index.md                  # 总路由表（Agent 检索第一站）
+├── index.md                  # 总路由表（L0 入口 + 硬件档案表 + L1-L3 路由）
 ├── log.md                    # 知识库变更日志
 ├── raw/                      # 原始素材与交接草稿投喂区（只增不改）
-├── playbooks/                # L0 诊断决策树（症状 -> 瓶颈定性 + 常见误判）
-├── wiki/                     # L1–L3 核心优化知识（人机共读，持续归并）
-│   ├── concepts/             # 跨框架不变的底层硬原理
-│   ├── inference/            # 推理优化（系统架构 / 框架调度 / 算子量化）
-│   ├── data-pipeline/        # 数据管线优化（存储布局 / 并发预取 / 解码零拷贝）
-│   └── system/               # Profiling、硬件拓扑、网络通信、Linux IO 基础
+├── playbooks/                # L0 诊断决策树（推理 / 数据管线 / Host CPU-内存-OS）
+├── wiki/
+│   ├── hardware/             # 各芯片与 CPU 约束档案卡（支持任意新硬件零改脚本接入）
+│   ├── concepts/             # 跨硬件、跨框架底层硬原理
+│   ├── inference/            # 推理优化（通用主题+多硬件矩阵，单平台用 npu-*/gpu-* 前缀）
+│   ├── data-pipeline/        # 数据管线优化
+│   └── system/               # Host CPU / 内存 / OS 内核 / Profiling（cpu-*/mem-*/os-*）
 ├── cases/                    # L4 单项实证、多步消融与无收益/回滚复盘卡片
-├── probes/                   # 统一口径的可执行基线与 Profiling 探测工具
-├── templates/                # 四类标准文档模板
+├── probes/                   # GPU + NPU + Host CPU/NUMA/OS 全栈统一探测包
+├── templates/                # 5 类标准模板（含 templates/hardware.md）
 └── scripts/
-    ├── check_kb.py           # 零依赖结构与 verified 溯源门禁校验
-    └── query_kb.py           # 零依赖多条件精确筛选 CLI（防 Context Rot）
+    ├── check_kb.py           # 零依赖结构、标签格式与 verified 溯源门禁校验
+    └── query_kb.py           # 零依赖全栈条件筛选 CLI（按芯片/架构/瓶颈/结果过滤）
 ```
 
 ---
 
-## 万能收割 Prompt（发给「已完成优化任务的旧 Session」）
+## 万能收割 Prompt（直接发给「已完成优化的会话」，总结整理并 Push 到 GitHub）
 
-### 推荐版：两阶段交接（适合跑了 1–2 天、上下文很长的旧 Session，彻底防 Context Rot）
-
-**第一步 — 发给刚干完活的旧 Session（只做脱敏事实盘点，输出交接草稿）：**
+### 一步总结并 Push 版（直接发给已经优化好的会话）
 
 ```text
-我们的这轮优化任务告一段落。趁当前代码改动、终端日志和实验记忆还在，请帮我整理一份结构化、已脱敏的「优化复盘交接草稿」，供后续合入我的性能知识库 op-wiki（https://github.com/lightnateriver/op-wiki）。
+我们这轮优化任务已经完成了。现在请你把本轮的全部优化经验总结整理并合并到我的私有知识库仓库 `https://github.com/lightnateriver/op-wiki`（如果本机已有本地克隆优先复用并先 `git pull --rebase`，没有则临时克隆到本地），完成校验后 push 到 GitHub。
 
-严格要求：
-1. **先盘全、不遗漏**：结合本轮对话历史、git log/git diff 和实测日志，把所有尝试过的优化项全部列出来，分成 4 桶：
+请严格按以下要求执行：
+1. **先读仓库约束**：动手改任何文件前，先完整阅读 `op-wiki` 里的 `AGENTS.md`、`.agents/rules/placement-and-taxonomy.md`、`.agents/rules/writing-standards.md` 和 `.agents/skills/kb-harvest/SKILL.md`，并先读 `index.md` 与 `cases/index.md` 查重。
+2. **全量盘点、绝不漏掉无收益/回滚项**：结合本轮对话历史、业务仓库 `git log`/`git diff` 和实测数据，分成 4 桶整理：
    - 有效保留项（Gain）
-   - 试过但无明显收益项（No-Gain，必须保留！说明在这个模型/负载/硬件下为什么没收益）
+   - 试过但无明显收益项（No-Gain，必须保留！写清当前硬件/模型/负载下为什么没收益的根因）
    - 负优化或回滚项（Failed / Reverted，写清副作用或失败根因）
-   - 纯业务 bugfix / 胶水代码噪音（标记丢弃，不进入通用知识）
-2. **严守归因诚实（防伪归因）**：逐项标明是「单变量对照」「Profiler直接证据」还是「多变量联合改动（未单独拆测）」；没有实测数字的项不要编造，标明缺失。
-3. **写清完整前提**：给出模型架构（dense/moe/vlm/diffusion/data-only）、参数量级、输入输出长度或样本大小、并发/Batch、硬件卡型与拓扑、精确框架版本，以及 Before/After 的成组指标（延迟 + 吞吐 + 显存/CPU + 精度/稳定性）。
-4. **严格脱敏**：移除所有内网 IP/域名、主机名、密钥 Token、私有绝对路径、内部项目代号和私有业务源码，只保留泛化画像与关键参数/算法思路。
-5. **输出方式**：直接输出完整的 Markdown 交接草稿（如果当前环境能访问 op-wiki 本地路径，请直接保存为 `op-wiki/raw/YYYY-MM-DD-<domain>-handoff-<slug>.md`；不要在这个长会话里直接改 wiki/ 和 index.md）。
+   - 纯业务 bugfix / 临时胶水噪音（直接丢弃，不入库）
+3. **归因诚实（防精装伪归因）**：逐项标明「单变量」「Profiler实证」还是「联合改动」；未单独拆测的联合改动只留在 `cases/` 中说明，**禁止**升格为 `wiki/` 里的 `status: verified` 通用规律；没有实测数字的项如实标明缺失，绝不编造。
+4. **硬件与新硬件处理**：
+   - 写全 `accelerator`、`chip`、`interconnect`、`model_arch`、`hardware`、`stack`（涉及 CPU/内存/OS 时补齐 `os_env`）；
+   - 如果本次涉及的硬件/CPU 平台**不在现有 `wiki/hardware/` 列表中**，先按 `templates/hardware.md` 新建 `wiki/hardware/<vendor>-<chip>.md`（只填实测或确认的约束，绝不编造算力/带宽数字）并登记到 `index.md`；
+   - 把本次正向与无收益结论同步更新进对应 `wiki/` 技术页的「多硬件适配矩阵」与「何时别用与无收益场景」。
+5. **严格脱敏（最高红线）**：绝对不要写入任何 API Key/Token、内网 IP/域名、主机名、SSH 配置、私有绝对路径、内部项目代号、未公开数据样本或私有业务源码；模型与负载统一泛化描述。
+6. **校验通过后再 Commit & Push**：
+   - 同步更新 `index.md`、`cases/index.md`、`log.md`；
+   - 运行 `python scripts/check_kb.py`（必须 `0 errors`，报错先修完重跑），并自查 `git diff` 确认无敏感信息泄露；
+   - `git pull --rebase` 后 commit 并 push 到 GitHub（默认推到 `main`；若你判断本次改动较大或处于超长会话，改为 push 到 `harvest/YYYY-MM-DD-<slug>` 分支并告诉我分支名）；
+   - 最后给我一份精简汇报：Commit Hash/分支、新增/更新文件清单、新硬件卡（如有）、无收益边界反哺摘要以及被过滤掉的业务噪音。
 ```
 
-**第二步 — 开一个全新干净的 Session，发下面 2 行完成精准入库：**
-
-```text
-请读取 op-wiki（本地路径或 https://github.com/lightnateriver/op-wiki）里的 AGENTS.md、.agents/rules/ 和 .agents/skills/kb-harvest/SKILL.md，结合这份交接草稿（raw/YYYY-MM-DD-xxx.md 或下方粘贴内容）执行收割：
-1）先输出入库拆解提案表（1 篇多步消融 Case + 需合并或反哺无收益边界的 Wiki 项 + 丢弃的噪音）；
-2）等我确认后再落盘写入、同步更新索引与 log.md，并跑 `python scripts/check_kb.py` 确认 0 errors，不要自动 push。
-```
-
----
-
-### 快捷版：一步到位（适合半天内的短任务、当前 Session 上下文还很清爽时）
-
-```text
-请读取我的私有性能知识库 op-wiki（本地路径或 https://github.com/lightnateriver/op-wiki）中的 AGENTS.md、.agents/rules/ 和 .agents/skills/kb-harvest/SKILL.md。
-基于我们这次优化的全部过程（含 git log/diff、压测数据，以及试过但没有收益或回滚的项），按仓库约束完成脱敏、去噪与收割：
-1）严格区分「单变量实证」与「联合改动」，不把未拆测的联合改动标成 wiki 里的 verified 规律；
-2）先输出「入库拆解提案表」（1 篇多步消融 Case + 合并/反哺无收益边界的 Wiki 项 + 丢弃的业务噪音），等我确认后再改文件；
-3）落盘后同步更新 index.md、cases/index.md、log.md，并运行 `python scripts/check_kb.py` 确保 0 errors，展示 `git diff --stat`，不要自动 push。
-```
+> **提示**：如果你希望每次改动先走 PR 人工扫一眼再合进 `main`，把第 6 条括号里的推送策略固定成「始终推送到 `harvest/YYYY-MM-DD-<slug>` 分支，不直推 `main`」即可。
 
 ---
 
 ## 日常常用命令速查
 
 ```bash
-# 按模型架构、瓶颈、硬件或无收益反例精确查库（只返紧凑指针表，不撑爆上下文）
-python scripts/query_kb.py --domain inference --arch moe --outcome no-gain
-python scripts/query_kb.py --domain data-pipeline --bottleneck io-bound
-python scripts/query_kb.py --hardware H100 -q "cuda graph"
+# 全栈多条件精确筛选（只输出紧凑指针表，防 Context Rot）
+python scripts/query_kb.py --chip 910b --outcome no-gain
+python scripts/query_kb.py --accel npu --bottleneck comm
+python scripts/query_kb.py --chip 5090 --interconnect pcie
+python scripts/query_kb.py --chip arm64 --domain system
+python scripts/query_kb.py --chip gb300 --arch moe --json
 
-# 每次入库或巡检后跑确定性结构校验
+# 每次入库或巡检后运行确定性结构与溯源校验
 python scripts/check_kb.py
 ```
-
-## 本地可视化与后续扩容
-- **可视化阅读与双链图谱**：直接用 **Obsidian** 打开本仓库根目录即可。
-- **超过 120 篇后的平滑扩容**：拆二级 `index.md` + 挂载本地 **QMD**（`qmd collection add . --name op-wiki` + `qmd mcp`），底层 Markdown 结构零改动。

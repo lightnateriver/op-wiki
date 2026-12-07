@@ -2,35 +2,37 @@
 name: kb-query
 description: >-
   Use this skill when answering inference optimization, data pipeline optimization,
-  or performance profiling questions using op-wiki so the agent follows index-first
-  and structured filtering without causing Context Rot.
+  host CPU/memory/OS tuning, or profiling questions using op-wiki so the agent uses
+  hardware profiles, structured filtering, and cross-hardware downgrade rules.
 ---
 
-# kb-query — 路由优先 + 条件筛选的查库与诊断工作流
+# kb-query — 路由优先 + 硬件条件筛选的查库与诊断工作流
 
-用最少上下文精准检索 `op-wiki`，避免 Context Rot 和误套过期/无收益的优化手段。
+用最少上下文精准检索 `op-wiki`，避免 Context Rot 与跨硬件/跨 OS 误套。
 
 ## 标准 4 步流程
 
-### Step 1：路由定位（二选一或结合使用）
-- **宏观导航**：读取根目录 `index.md`；若在排查具体性能症状，优先打开对应的 L0 Playbook（`playbooks/inference-triage.md` 或 `playbooks/data-pipeline-triage.md`）并对照 `probes/` 统一基线采集口径。
-- **条件精确筛选（推荐在案例/文档变多后使用）**：直接运行零依赖筛选脚本，只取紧凑指针表，不塞全文进上下文：
-  ```bash
-  python scripts/query_kb.py --domain inference --bottleneck memory-bw --arch moe
-  python scripts/query_kb.py --arch vlm --outcome no-gain
-  python scripts/query_kb.py -q "cuda graph"
-  ```
+### Step 1：先定位目标硬件卡与路由
+1. **读硬件约束档案**：在 `wiki/hardware/` 找到当前任务对应的芯片卡（如 `ascend-910b.md`、`nvidia-5090.md`、`nvidia-gb300.md`）；若为库内尚未收录的新硬件，先按 `probes/env-topology.sh` 采集硬件与 OS 指纹。
+2. **条件精确筛选（推荐）**：用 `scripts/query_kb.py` 只拉紧凑指针表，不塞全文进上下文：
+   ```bash
+   python scripts/query_kb.py --chip 910b --outcome no-gain
+   python scripts/query_kb.py --accel npu --bottleneck comm
+   python scripts/query_kb.py --chip 5090 --interconnect pcie
+   python scripts/query_kb.py --chip arm64 --domain system
+   ```
+3. **宏观导航与症状定性**：读取 `index.md`；排查具体症状时打开对应 L0 Playbook（`playbooks/inference-triage.md`、`data-pipeline-triage.md` 或 `host-os-triage.md`）。
 
 ### Step 2：精准加载 1–3 篇文档
-- 根据定位出的粒度（L1 架构 / L2 调度 / L3 算子量化）只读取最相关的 **1–3 篇** `wiki/` 文档；
-- 如需对照同架构/同硬件的真实收益或避坑记录，再打开匹配的 1–2 篇 `cases/` 卡片（尤其重点看 `outcome: no-gain / failed / reverted`）。
+- 按所需粒度（L1 架构 / L2 调度 / L3 算子量化 / Host-OS）只打开最相关的 **1–3 篇** `wiki/` 文档；
+- 再打开匹配的 1–2 篇 `cases/` 卡片（尤其关注同 `chip` 或同 `model_arch` 的 `no-gain` / `reverted` 反例）。
 
-### Step 3：强制核对前提与无收益边界
-给出方案前，逐项核对当前任务与文档记录：
-1. **模型架构（`model_arch`）、硬件与框架版本是否匹配**；
-2. **主导瓶颈类型是否一致**（禁止把 Compute-bound 方案套给 IO-bound / Launch-bound 问题）；
-3. **核对「何时别用与无收益场景」章节**，提前拦截已知无收益项与副作用；
-4. **标注可信度**：引用 `seed`、`hypothesis` 或 `deprecated` 文档时必须显式提醒用户。
+### Step 3：强制核对前提与跨硬件降级
+给出优化方案前，逐项核对：
+1. **芯片、互联与 OS 环境是否匹配**：若目标优化仅在 A 硬件/OS 验证过（如 H100/x86），迁移到 B 硬件/OS（如 910B/ARM64 或 5090 PCIe）时，**必须降级标注为 `hypothesis`** 并提示硬件差异风险；
+2. **模型架构（`model_arch`）与主导瓶颈是否一致**；
+3. **核对「多硬件适配矩阵」与「何时别用与无收益场景」**，拦截已知无收益项与副作用；
+4. **标注可信度**：引用 `seed`、`hypothesis` 或 `deprecated` 文档时必须显式说明。
 
-### Step 4：缺口与结果闭环
-如果发现库内缺漏，或用户实测后得到新收益 / `no-gain` 反例，回答末尾提醒可按 `kb-harvest`（或 `kb-ingest`）沉淀反哺回 `op-wiki`。
+### Step 4：闭环反哺提示
+若发现新硬件未建卡、库内缺主题，或本次实测拿到了新收益 / `no-gain` 反例，回答末尾提醒可按 `kb-harvest`（或 `kb-ingest`）反哺回 `op-wiki`。

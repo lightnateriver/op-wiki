@@ -4,10 +4,11 @@
 Returns compact pointer rows (never full file payloads) to avoid Context Rot.
 
 Examples:
-  python scripts/query_kb.py --domain inference --bottleneck memory-bw
-  python scripts/query_kb.py --arch moe --outcome no-gain
-  python scripts/query_kb.py --hardware H100 --keyword "kv cache"
-  python scripts/query_kb.py --domain data-pipeline --json
+  python scripts/query_kb.py --chip 910b --outcome no-gain
+  python scripts/query_kb.py --accel npu --bottleneck comm
+  python scripts/query_kb.py --chip 5090 --interconnect pcie
+  python scripts/query_kb.py --chip arm64 --domain system
+  python scripts/query_kb.py --arch moe --chip gb300 --json
 """
 
 from __future__ import annotations
@@ -62,6 +63,16 @@ def parse_list_field(raw: str) -> list[str]:
     return items
 
 
+def match_tag_field(raw: str, target: str, strict: bool) -> bool:
+    vals = parse_list_field(raw)
+    t = target.lower()
+    if t in vals:
+        return True
+    if not strict and "any" in vals:
+        return True
+    return False
+
+
 def matches_filters(meta: dict[str, str], body: str, args: argparse.Namespace) -> bool:
     if args.domain and meta.get("domain", "").lower() != args.domain.lower():
         return False
@@ -75,17 +86,24 @@ def matches_filters(meta: dict[str, str], body: str, args: argparse.Namespace) -
         b_list = parse_list_field(meta.get("bottleneck", ""))
         if args.bottleneck.lower() not in b_list:
             return False
-    if args.arch:
-        a_list = parse_list_field(meta.get("model_arch", ""))
-        target = args.arch.lower()
-        if target not in a_list:
-            if args.strict_arch or "any" not in a_list:
-                return False
+    if args.arch and not match_tag_field(meta.get("model_arch", ""), args.arch, args.strict_arch):
+        return False
+    if args.accel and not match_tag_field(meta.get("accelerator", ""), args.accel, args.strict_accel):
+        return False
+    if args.chip and not match_tag_field(meta.get("chip", ""), args.chip, args.strict_chip):
+        return False
+    if args.interconnect and not match_tag_field(
+        meta.get("interconnect", ""), args.interconnect, args.strict_interconnect
+    ):
+        return False
     if args.hardware:
         if args.hardware.lower() not in meta.get("hardware", "").lower():
             return False
     if args.stack:
         if args.stack.lower() not in meta.get("stack", "").lower():
+            return False
+    if args.os_env:
+        if args.os_env.lower() not in meta.get("os_env", "").lower():
             return False
     if args.keyword:
         kw = args.keyword.lower()
@@ -94,6 +112,8 @@ def matches_filters(meta: dict[str, str], body: str, args: argparse.Namespace) -
                 meta.get("title", ""),
                 meta.get("tags", ""),
                 meta.get("workload", ""),
+                meta.get("hardware", ""),
+                meta.get("os_env", ""),
                 body,
             ]
         ).lower()
@@ -106,18 +126,28 @@ def matches_filters(meta: dict[str, str], body: str, args: argparse.Namespace) -
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Filter op-wiki docs by structured frontmatter and keywords.")
-    parser.add_argument("--domain", help="concepts | inference | data-pipeline | system")
-    parser.add_argument("--granularity", help="L0 | L1 | L2 | L3 | L4 | concept")
-    parser.add_argument("--bottleneck", help="compute | memory-bw | cpu-bound | io-bound | comm | memory-cap | launch-bound")
-    parser.add_argument("--arch", help="dense | moe | vlm | diffusion | audio | data-only | any")
-    parser.add_argument("--strict-arch", action="store_true", help="Do not auto-include docs marked model_arch: any")
-    parser.add_argument("--hardware", help="Case-insensitive substring match against hardware")
-    parser.add_argument("--stack", help="Case-insensitive substring match against stack")
+    parser = argparse.ArgumentParser(description="Filter op-wiki docs by hardware, architecture, bottleneck, and keywords.")
+    parser.add_argument("--domain", help="concepts | inference | data-pipeline | system | hardware")
+    parser.add_argument("--granularity", help="L0 | L1 | L2 | L3 | L4 | concept | hardware")
+    parser.add_argument(
+        "--bottleneck",
+        help="compute | memory-bw | cpu-bound | io-bound | comm | memory-cap | launch-bound | numa-remote | os-sched",
+    )
+    parser.add_argument("--arch", help="Model arch: dense | moe | vlm | diffusion | audio | data-only | any")
+    parser.add_argument("--strict-arch", action="store_true", help="Exclude model_arch=any")
+    parser.add_argument("--accel", help="Accelerator family: gpu | npu | cpu | any")
+    parser.add_argument("--strict-accel", action="store_true", help="Exclude accelerator=any")
+    parser.add_argument("--chip", help="Chip/CPU tag: 910b | 910c | 950 | 5090 | h100 | gb300 | x86 | arm64 | kunpeng | grace")
+    parser.add_argument("--strict-chip", action="store_true", help="Exclude chip=any")
+    parser.add_argument("--interconnect", help="single-card | pcie | nvlink | nvl72 | hccs | roce | ib | numa | any")
+    parser.add_argument("--strict-interconnect", action="store_true", help="Exclude interconnect=any")
+    parser.add_argument("--hardware", help="Substring match against hardware detail string")
+    parser.add_argument("--stack", help="Substring match against software stack string")
+    parser.add_argument("--os-env", help="Substring match against os_env string")
     parser.add_argument("--outcome", help="Case outcome: success | partial | no-gain | failed | reverted")
     parser.add_argument("--status", help="verified | seed | hypothesis | deprecated")
     parser.add_argument("--include-deprecated", action="store_true", help="Include deprecated entries")
-    parser.add_argument("-q", "--keyword", help="Case-insensitive keyword search in title, tags, workload, and body")
+    parser.add_argument("-q", "--keyword", help="Case-insensitive keyword search in metadata and body")
     parser.add_argument("--json", action="store_true", help="Output JSON array for programmatic agent use")
     args = parser.parse_args()
 
@@ -141,9 +171,11 @@ def main() -> int:
                         "domain": meta.get("domain", ""),
                         "status": meta.get("status", ""),
                         "outcome": meta.get("outcome", "-"),
+                        "accelerator": meta.get("accelerator", "-"),
+                        "chip": meta.get("chip", "-"),
+                        "interconnect": meta.get("interconnect", "-"),
                         "model_arch": meta.get("model_arch", "-"),
                         "bottleneck": meta.get("bottleneck", "-"),
-                        "hardware": meta.get("hardware", "-"),
                         "updated": meta.get("updated", ""),
                         "title": meta.get("title", ""),
                     }
@@ -158,12 +190,13 @@ def main() -> int:
         return 0
 
     print(f"Found {len(results)} matching entry(ies):")
-    print("| Path | Level | Status | Outcome | Arch | Updated | Title |")
+    print("| Path | Level | Status | Outcome | Accel / Chip | Arch | Title |")
     print("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
     for r in results:
+        hw = f"{r['accelerator']} / {r['chip']}"
         print(
             f"| `{r['path']}` | {r['granularity']} | {r['status']} | {r['outcome']} "
-            f"| {r['model_arch']} | {r['updated']} | {r['title']} |"
+            f"| {hw} | {r['model_arch']} | {r['title']} |"
         )
     return 0
 

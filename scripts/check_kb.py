@@ -3,13 +3,13 @@
 
 Checks:
 1. Required YAML frontmatter fields and enum values for all managed Markdown docs.
-2. Valid model_arch enum values when model_arch is specified.
-3. Anti-hallucination provenance gate: wiki/ docs marked status=verified must cite
+2. Valid model_arch, accelerator, chip, and interconnect values when specified.
+3. Anti-hallucination provenance gate: wiki/ L1-L3 docs marked status=verified must cite
    non-empty sources or link to a case/raw file.
 4. Presence of a '何时别用' / 'When NOT to use' / '无收益' section in L1-L3 technique docs.
 5. No broken local Markdown links in index.md and cases/index.md (and linked sub-indexes).
 6. No orphan managed docs missing from index.md (or linked sub-indexes) / cases/index.md.
-7. Freshness warning for non-concept, non-deprecated docs older than 180 days.
+7. Freshness warning for non-concept, non-hardware, non-deprecated docs older than 180 days.
 """
 
 from __future__ import annotations
@@ -21,16 +21,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-VALID_DOMAINS = {"concepts", "inference", "data-pipeline", "system"}
-VALID_GRANULARITIES = {"L0", "L1", "L2", "L3", "L4", "concept"}
+VALID_DOMAINS = {"concepts", "inference", "data-pipeline", "system", "hardware"}
+VALID_GRANULARITIES = {"L0", "L1", "L2", "L3", "L4", "concept", "hardware"}
 VALID_STATUSES = {"verified", "seed", "hypothesis", "deprecated"}
 VALID_OUTCOMES = {"success", "partial", "no-gain", "failed", "reverted"}
 VALID_ARCHES = {"dense", "moe", "vlm", "diffusion", "audio", "data-only", "any"}
+VALID_ACCELS = {"gpu", "npu", "cpu", "any"}
+VALID_INTERCONNECTS = {
+    "single-card",
+    "pcie",
+    "nvlink",
+    "nvl72",
+    "hccs",
+    "roce",
+    "ib",
+    "numa",
+    "any",
+}
 MANAGED_DIRS = ("playbooks", "wiki", "cases")
 EXCLUDED_FILENAMES = {"index.md", "README.md"}
 
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CHIP_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 NOT_TO_USE_RE = re.compile(
     r"^##+\s+.*(何时别用|When\s+NOT\s+to\s+use|无收益|No-Gain|副作用|反例)",
     re.IGNORECASE | re.MULTILINE,
@@ -178,11 +191,28 @@ def main() -> int:
             else:
                 status_counts[status] = status_counts.get(status, 0) + 1
 
-        arch_items = parse_list_field(meta.get("model_arch", ""))
-        for arch in arch_items:
+        for arch in parse_list_field(meta.get("model_arch", "")):
             if arch.lower() not in VALID_ARCHES:
                 errors.append(
                     f"{rel}: invalid model_arch '{arch}' (expected one of {sorted(VALID_ARCHES)})"
+                )
+
+        for accel in parse_list_field(meta.get("accelerator", "")):
+            if accel.lower() not in VALID_ACCELS:
+                errors.append(
+                    f"{rel}: invalid accelerator '{accel}' (expected one of {sorted(VALID_ACCELS)})"
+                )
+
+        for chip in parse_list_field(meta.get("chip", "")):
+            if not CHIP_TAG_RE.match(chip):
+                errors.append(
+                    f"{rel}: invalid chip tag '{chip}' (must be lowercase alphanumeric/hyphen, e.g. 910b, h100, arm64)"
+                )
+
+        for ic in parse_list_field(meta.get("interconnect", "")):
+            if ic.lower() not in VALID_INTERCONNECTS:
+                errors.append(
+                    f"{rel}: invalid interconnect '{ic}' (expected one of {sorted(VALID_INTERCONNECTS)})"
                 )
 
         updated = meta.get("updated", "")
@@ -193,7 +223,7 @@ def main() -> int:
                 try:
                     u_date = dt.date.fromisoformat(updated)
                     age_days = (today - u_date).days
-                    if age_days > 180 and granularity != "concept" and status != "deprecated":
+                    if age_days > 180 and granularity not in {"concept", "hardware"} and status != "deprecated":
                         warnings.append(
                             f"{rel}: last updated {age_days} days ago ({updated}); review for staleness"
                         )
@@ -223,7 +253,6 @@ def main() -> int:
                 f"{rel}: L1-L3 optimization doc must include a '何时别用与无收益场景 / When NOT to use' section"
             )
 
-        # Anti-hallucination provenance gate for verified L1-L3 wiki entries
         if rel.startswith("wiki/") and granularity in {"L1", "L2", "L3"} and status == "verified":
             sources_list = parse_list_field(meta.get("sources", ""))
             has_evidence_link = bool(EVIDENCE_LINK_RE.search(body))

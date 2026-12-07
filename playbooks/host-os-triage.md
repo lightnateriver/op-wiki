@@ -1,0 +1,52 @@
+---
+title: "Host CPU、内存、NUMA 与操作系统瓶颈排查决策树"
+domain: system
+granularity: L0
+accelerator: cpu
+chip: [x86, arm64, kunpeng, grace, any]
+interconnect: [numa, pcie, any]
+bottleneck: [cpu-bound, numa-remote, os-sched, memory-cap, io-bound]
+status: seed
+updated: 2026-12-08
+tags: [playbook, triage, cpu, memory, numa, linux, os]
+sources: []
+---
+
+# Host CPU、内存、NUMA 与操作系统瓶颈排查决策树
+
+> **状态说明**：本文件为初始 `seed` 排查骨架，面向 **x86_64（Xeon/EPYC）与 ARM64（鲲鹏 + 昇腾 NPU / Grace + GB300）** 宿主机与容器环境。
+> **适用时机**：当出现「单卡正常、多卡骤降」「相同代码换机器慢 30%」「P99 莫名周期性尖刺」「H2D 带宽远低于理论值」「宿主机神秘 OOM」时，优先走本排查树。
+
+## 0. 开查前必收全栈环境指纹
+> 直接在目标机器运行 [`probes/env-topology.sh`](../probes/env-topology.sh)，5 秒采齐 CPU 架构、NUMA 拓扑、调频策略、Page Size、THP、`/dev/shm`、cgroup 配额与加速器拓扑。
+
+## 1. 症状分流表（Symptom → 第一检查项 → 瓶颈定性）
+
+| 观测症状 | 第一检查命令 / 指标 | 若成立，瓶颈大概率是 | 排查方向 |
+| :--- | :--- | :--- | :--- |
+| **多卡并行或高并发时 CPU 打满、单步变慢（单卡正常）** | `mpstat -P ALL 1`、检查 `OMP_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `MKL_NUM_THREADS` | **线程过订阅 / 核争抢（`os-sched` / `cpu-bound`）** | 限制每进程底层线程数（通常设为 1~4），并按卡隔离绑定物理核 |
+| **H2D 拷贝慢、Tokenizer/数据预处理抖动、多 Socket 机器掉速** | `numactl --hardware` + `nvidia-smi topo -m`（或 `npu-smi info -t topo`）查卡所属 NUMA 节点 | **跨 NUMA 访存 / 跨 PCIe Root（`numa-remote`）** | 用 `numactl --cpunodebind=<n> --membind=<n>` 将进程绑到目标 GPU/NPU 所在的本地 NUMA 节点 |
+| **P99 延迟周期性出现几十到数百 ms 尖刺** | 检查 CPU `scaling_governor`、C-state、THP（`/sys/kernel/mm/transparent_hugepage/enabled`）、容器 `cpu.stat` 的 `nr_throttled` | **节能降频 / THP 内存整理停顿 / 容器 cgroup CPU 限流（`os-sched`）** | 切 `performance` 调频、检查 THP 改 `madvise`、取消或放宽 cgroup CPU quota |
+| **进程内存持续上涨、多线程分配慢、fork 后内存暴涨或 `Bus error`** | `free -h`、`df -h /dev/shm`、查看是否用默认 `glibc malloc` 或在 Python Dataset 里存大 dict/list | **内存分配器锁争抢 / CoW 膨胀 / `/dev/shm` 不足（`memory-cap`）** | 对比 `LD_PRELOAD` 切换 `jemalloc`/`tcmalloc`、扩容 `--shm-size`、大索引改 `mmap`/`Arrow` 只读共享 |
+| **从 x86 迁到 ARM64（鲲鹏 / Grace）后内存占用异常高或性能不达预期** | `getconf PAGESIZE`（64KB vs 4KB）、`lscpu` 查 NUMA 数与单核频率 | **ARM64 64KB 页大小放大碎片 / 更多 NUMA 节点跨访** | 核查内存分配器对 64KB 页的适配、细化 NUMA 绑核、注意单线程 Python 逻辑对低单核频的敏感度 |
+| **纯 PCIe 多卡（如多卡 5090）或跨机通信带宽远低于理论值** | `lspci -vvv \| grep -i ACSCtl`、网卡中断亲和、IB/RoCE 与 `sysctl` 缓冲配置 | **PCIe ACS 绕行 CPU / 网卡与内核参数未调优（`comm`）** | 核查 BIOS/内核 PCIe ACS 设置、NIC 与加速卡同 NUMA 亲和、检查 NCCL/HCCL 日志是否 fallback |
+
+## 2. 二分排查步骤
+
+### Step 1：先排容器与 OS 隐性限流（1 分钟）
+1. 查 cgroup 限流（容器内极高频隐蔽坑）：`cat /sys/fs/cgroup/cpu.stat`（cgroup v2 看 `nr_throttled` 和 `throttled_usec`）；
+2. 查 CPU 是否锁在省电模式：`cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor`；
+3. 查 `/dev/shm` 与内存余量：`df -h /dev/shm && free -h`。
+
+### Step 2：再做 NUMA 亲和对照实验
+选 1 张卡，对比「不绑核直接跑」vs「用 `numactl` 精确绑到该卡所属 NUMA 节点 + 设 `OMP_NUM_THREADS=1`」：
+- 吞吐或 H2D 带宽立刻提升 → 确认存在 NUMA 跨访或线程争抢，立即把绑核策略固化到启动脚本。
+
+### Step 3：热点采样定位用户态 vs 内核态
+- 用户态 Python/C++ 热点：`py-spy top` / `perf top`（重点看是否卡在 `malloc`/`free`、JSON/图像解码、锁竞争 `futex`）；
+- 内核态高 `sys%`：看是否卡在缺页中断（`page_fault` / THP compaction）、频繁小文件 `stat`/`open` 系统调用或网络中断争抢。
+
+## 3. 常见误判清单
+- **在容器里只看 `lscpu` 和 `free -h`**：很多容器显示的是宿主机总核数和总内存，但实际被 cgroup 配额静默限流，必须读 `/sys/fs/cgroup/` 下的真实上限与 `nr_throttled`。
+- **把 x86 的进程/线程数经验照搬到 ARM64（鲲鹏 / Grace）**：ARM64 常具有更多物理核与更多 NUMA 节点，但单核频率与页大小（如 64KB）特征不同，需重新标定每 NUMA 节点的 worker 配比。
+- **忽略多卡之间的 Host 资源共享**：即使 GPU/NPU 算力完全独立，8 个推理/训练进程仍共享同一套宿主机内存带宽、Page Cache 与 PCIe Root。

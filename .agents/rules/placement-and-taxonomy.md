@@ -1,91 +1,79 @@
 ---
-description: op-wiki 分类与落位约束：规定 L0-L4 粒度体系、新内容放哪里、专项多步收割拆解规则、无收益反哺落位以及文件命名规范。
+description: op-wiki 分类与落位约束：规定 L0-L4 粒度体系、异构硬件与 Host/OS 落位、新硬件档案卡接入流程、专项收割拆解与命名规范。
 ---
 
 # 分类与落位约束（Placement & Taxonomy）
 
-本规范定义：**任何新知识、新素材、专项调优成果或无收益反例进入 `op-wiki` 时，应该放在哪里、怎么拆解过滤、如何命名。**
+本规范定义：**任何新知识、专项调优成果、无收益反例或全新硬件进入 `op-wiki` 时，应该放在哪里、怎么拆解、如何命名。**
 
 ---
 
-## 1. 五层优化粒度体系（L0–L4）
+## 1. 优化粒度与全栈目录体系（L0–L4 + Hardware + Concept）
 
-| 粒度 | 名称 | 关注对象 | 落位目录 | 典型例子 |
-| :--- | :--- | :--- | :--- | :--- |
-| **L0** | 诊断入口层 | 从异常症状出发，通过指标/Profiler 二分定性瓶颈 | `playbooks/` | 推理延迟排查树、数据管线 GPU 饥饿排查树 |
-| **L1** | 系统与架构级（粗粒度） | 改变链路拓扑、并行切分、数据存储组织或离线/在线边界 | `wiki/inference/` 或 `wiki/data-pipeline/` | PD 分离、TP/PP/EP 并行策略、WebDataset/Parquet 分片布局 |
-| **L2** | 框架与执行调度级（中粒度） | 不改底层算子，通过调度策略、并发参数、执行图、预取流水线提速 | `wiki/inference/` 或 `wiki/data-pipeline/` | Chunked Prefill、Continuous Batching、CUDA Graph、PyTorch DataLoader 调优、Ray Data |
-| **L3** | 算子、量化与底层实现级（细粒度） | Kernel 融合、数值精度、显存访问模式、零拷贝反序列化、通信原语 | `wiki/inference/` 或 `wiki/data-pipeline/` | FP8/INT4 KV 与权重量化、FlashAttention/FlashInfer、Arrow/mmap 零拷贝、DALI 解码 |
-| **L4** | 实证案例层 | 绑定具体模型架构/规模 + 卡型 + 框架版本 + 真实负载的 Benchmark、消融链路或踩坑/无收益复盘 | `cases/` | 某模型 2 天端到端多步消融调优、某模型开启 FP8 无收益复盘、多卡 `/dev/shm` OOM 复盘 |
-| **Concept** | 底层硬原理 | 跨框架不变的物理/数学/硬件规律 | `wiki/concepts/` | Roofline 与算术强度、Prefill vs Decode 带宽墙、排队论与尾延迟 |
-| **System** | 通用系统与观测 | Profiling 工具方法、硬件拓扑、NCCL、NUMA、Linux IO | `wiki/system/` | Nsight Systems 读图法、PCIe vs NVLink 拓扑、Linux Page Cache |
-
----
-
-## 2. 新内容放哪里？（单条素材落位决策表）
-
-1. **原始参考资料**（论文 md、博客剪藏、压测文本摘要）：
-   - 落位 `raw/YYYY-MM-DD-<domain>-<slug>.md`（只增不改）。
-   - **禁止**把几十 MB 的二进制 trace（`.nsys-rep`、`trace.json`）、大 PDF 或图片原图提交进 Git；PDF 先转 Markdown，Trace 只提炼关键指标表与时间线结论入库。
-2. **一次具体模型/管线的实测案例、专项多步调优、无收益/踩坑复盘**：
-   - 落位 `cases/YYYY-MM-DD-<slug>.md`，并在 `cases/index.md` 表格登记。
-   - 若提炼出了可复用的规律或边界条件，**同步回写**对应的 `wiki/` 与 `playbooks/`。
-3. **跨项目可复用的具体优化技术（L1 / L2 / L3）**：
-   - 推理相关 → `wiki/inference/<topic>.md`
-   - 数据管线相关 → `wiki/data-pipeline/<topic>.md`
-   - 同步在 `index.md` 对应粒度和子域下登记一行路由。
-4. **跨框架不变的底层硬原理或通用观测工具**：
-   - 底层原理 → `wiki/concepts/<topic>.md`（`granularity: concept`）
-   - 工具/硬件/OS → `wiki/system/<topic>.md`（`granularity: L1|L2|L3`）
-5. **“看到某症状先查什么”或“某类常见误判”**：
-   - **优先追加合并**到已有的 `playbooks/inference-triage.md` 或 `playbooks/data-pipeline-triage.md`。
+| 粒度 / 域 | 关注对象 | 落位目录 | 典型例子 |
+| :--- | :--- | :--- | :--- |
+| **L0** | 从症状出发，通过指标/Profiler 二分定性瓶颈 | `playbooks/` | `inference-triage.md`、`data-pipeline-triage.md`、`host-os-triage.md` |
+| **L1** | 系统与架构级（粗粒度：链路拓扑、并行切分、数据布局） | `wiki/inference/` 或 `wiki/data-pipeline/` | PD 分离、TP/PP/EP 并行策略、WebDataset/Parquet 分片布局 |
+| **L2** | 框架与执行调度级（中粒度：批调度、图捕获、并发预取） | `wiki/inference/` 或 `wiki/data-pipeline/` | Chunked Prefill、CUDA/ACL Graph、DataLoader 并发、Ray Data |
+| **L3** | 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝） | `wiki/inference/` 或 `wiki/data-pipeline/` | FP4/FP8/INT8 量化、FlashAttention、Arrow/mmap 零拷贝、All2All 通信 |
+| **L4** | 绑定具体模型架构 + 芯片/互联 + 框架版本 + 真实负载的实证/消融/无收益复盘 | `cases/` | 某模型 2 天多步消融调优、某芯片 `no-gain` 反例、多卡 `/dev/shm` OOM |
+| **Hardware** | 各芯片与 Host CPU 平台的硬约束档案（精度/显存/互联/图机制/工具） | `wiki/hardware/` | `ascend-910b.md`、`nvidia-5090.md`、`nvidia-gb300.md`、`cpu-arm64-kunpeng.md` |
+| **System** | Host CPU / 内存与 NUMA / OS 内核 / 网络存储 / Profiling 工具优化 | `wiki/system/` | `cpu-numa-pinning.md`、`mem-allocator-jemalloc.md`、`os-cgroup-throttling.md` |
+| **Concept** | 跨硬件、跨框架不变的底层物理与数学原理 | `wiki/concepts/` | Roofline 与算术强度、Prefill vs Decode 带宽墙、排队论与尾延迟 |
 
 ---
 
-## 3. 专项优化（1–2 天多优化项）的拆解与过滤规则
+## 2. 异构硬件与 Host/OS 的落位铁律（拒绝按芯片复制目录）
 
-当一次模型或管线优化持续多轮、积累了多个优化项时（配合 `kb-harvest` 使用），**严禁把全部改动糊成一篇大流水账，也严禁把业务杂项写进通用 Wiki**，必须按三流拆解：
-
-1. **主线端到端沉淀 → 1 篇多步消融案例（`cases/`）**
-   - 用 `templates/case.md` 的多步消融结构，记录 `Baseline → Step 1 → Step 2 → ... → Final` 的累计收益，以及中途**尝试但无收益 / 失败回滚**的完整清单。
-2. **可复用规律提炼 → 0~N 条通用技术增量（归并进 `wiki/` 与 `playbooks/`）**
-   - 把本次中被验证有效、且具备跨项目复用价值的 L1–L3 技巧，按粒度拆出并**优先合并**到已有 `wiki/` 文档（没有才新建）。
-3. **噪声与业务专有项 → 明确过滤丢弃（不入库）**
-   - 纯业务逻辑修复、一次性工程胶水脚本、未做控制变量且无法归因的猜测改动、依赖公司内部专有系统的临时 hack，**一律不写进 `wiki/`**。
+1. **绝不按芯片型号建重复目录树**（禁止建 `wiki/910b/...`、`wiki/h100/...`）：
+   - 跨硬件通用优化（如量化、Graph Capture、并行策略、Chunked Prefill、DataLoader）统一在 `wiki/inference/` 或 `wiki/data-pipeline/` 维护 **1 篇主文档**，在文内用 **「多硬件差异与适配矩阵」** 记录各芯片的开关、拐点与无收益边界。
+2. **纯单一平台深度专有优化**：不单开子目录，直接用**平台前缀**落位到对应目录：
+   - 昇腾专属：`wiki/inference/npu-*.md`、`wiki/system/npu-*.md`
+   - NVIDIA 专属：`wiki/inference/gpu-*.md`、`wiki/system/gpu-*.md`
+   - Host CPU / 内存 / OS 专属：`wiki/system/cpu-*.md`、`wiki/system/mem-*.md`、`wiki/system/os-*.md`
 
 ---
 
-## 4. 「用了知识库但无收益 / 负优化」的反哺落位规则
+## 3. 新硬件接入流程（遇到不在现有 `wiki/hardware/` 列表中的硬件时）
 
-当某次实战参考了 `op-wiki` 的某条优化项，但在特定模型结构、输入分布或硬件下**没有性能提升（`no-gain`）甚至变慢/回滚（`failed` / `reverted`）**时，必须反哺以下位置：
+当新任务涉及**当前 `wiki/hardware/` 尚未收录的芯片或 CPU 平台**（例如 `B200`、`MI300X`、`910D`、国产其他加速卡，或 `Kunpeng 920`、`Grace`、`EPYC` 等 Host 平台）时，按以下 5 步自动扩展，**无需修改任何脚本白名单**（`scripts/check_kb.py` 仅校验 `chip` 标签格式为小写字母/数字/短横线）：
 
-1. **必写处 A — 对应 `wiki/` 技术页的「何时别用与无收益场景」章节**：
-   - 追加一条结构化的**无收益边界条件**（模型/负载/硬件画像 + 为什么没带来收益的根因 + 指向实证案例的相对链接），让后续 Agent 遇到同类模型时不再盲试。
-2. **必写处 B — `cases/` 实证记录**：
-   - 若是单独验证某一项，建独立案例卡片并标记 `outcome: no-gain`（或 `failed` / `reverted`）；
-   - 若是 1–2 天多步专项调优中的某一步，直接记入该专项案例的「尝试但无收益 / 失败回滚记录」表，避免碎片化。
-3. **选写处 C — `playbooks/` 的「常见误判清单」**：
-   - 若无收益的根因是最初误判了瓶颈类型（如误把 Launch-bound 当成 Memory-BW-bound），顺手往对应 L0 Playbook 补一条防误判提醒。
-
----
-
-## 5. 合并到旧文档 vs 新建文档的判断标准
-
-- **必须合并（更新旧文档）**：
-  - 新素材是对已有技术的新版本补充、新硬件实测收益、**新无收益/负优化边界**或踩坑反例；
-  - 新素材推翻了旧文档里的某条结论（在旧文档内写明版本/条件分界，或标记旧条款过时）。
-- **应当新建文档**：
-  - 是一个独立的优化技术单元，拥有自己独特的适用前提、无收益边界与验证指标；
-  - 或原有文档已超过 ~250 行、混杂了多个粒度主题（拆分并互链，同步更新 `index.md`）。
+1. **先查重并确定标准化 `chip` 标签**：
+   - 先看 `index.md` 的「硬件约束档案」表确认是否已有同义卡（禁止同时造 `ascend910b` 和 `910b`）；
+   - 新标签统一采用简短小写 `kebab-case`（如 `b200`、`mi300x`、`910d`、`kunpeng`、`epyc`）。
+2. **按 `templates/hardware.md` 新建硬件档案卡**：
+   - 加速卡命名：`wiki/hardware/<vendor>-<chip>.md`（如 `nvidia-b200.md`、`amd-mi300x.md`、`ascend-910d.md`）；
+   - Host CPU 平台命名：`wiki/hardware/cpu-<arch>-<chip>.md`（如 `cpu-arm64-kunpeng.md`、`cpu-x86-epyc.md`）；
+   - **防幻觉铁律**：只写本次实测或权威确认的约束（精度、显存、互联、图机制、Profiling 工具），未知项标明待实测，**严禁靠记忆编造算力/带宽数字**；初始标 `status: seed` 或 `hypothesis`，实证充分后升 `verified`。
+3. **同步登记到 `index.md` 与 `log.md`**：
+   - 在 `index.md` 的「硬件约束档案」表格追加一行链接与核心定位，并在 `log.md` 记录本次新增硬件卡。
+4. **反哺相关通用 `wiki/` 技术页与 `probes/`**：
+   - 在本次实验涉及的通用 `wiki/` 技术页的「多硬件差异与适配矩阵」中补充该新芯片的实测行（含有效收益或 `no-gain` 边界）并链接到 `cases/`；
+   - 若新硬件引入了全新的探测/Profiling 工具链（如 AMD `rocm-smi`/`rocprof`），按需补充到 `probes/env-topology.sh` 与 `probes/inference-profile-checklist.md`。
+5. **运行校验**：执行 `python scripts/check_kb.py` 确认 `0 errors`（无孤立硬件卡、标签合法）。
 
 ---
 
-## 6. 文件命名与规模扩容规范
+## 4. 专项优化（1–2 天多优化项）的拆解与过滤规则
 
-- **统一使用英文小写 + 短横线（`kebab-case`）**：例如 `chunked-prefill.md`、`2026-12-08-vlm-decode-campaign.md`。
-- **禁止**在文件名中使用空格、中文、大写字母或特殊符号。
-- **日期前缀约定**：
-  - `raw/`：`YYYY-MM-DD-<domain>-<slug>.md`
-  - `cases/`：`YYYY-MM-DD-<slug>.md`
-  - `wiki/` 与 `playbooks/`：**不加日期前缀**（常青主题页，日期记在 Frontmatter `updated` 中）。
-- **规模扩容**：文档总量接近 **120 篇** 时，为 `wiki/inference/`、`wiki/data-pipeline/` 拆出二级 `index.md`（`scripts/check_kb.py` 原生支持多级索引校验）。
+配合 `kb-harvest` 使用，严禁把多天改动糊成流水账，也严禁把业务杂项写进 `wiki/`：
+
+1. **主线端到端沉淀 → 1 篇多步消融案例（`cases/YYYY-MM-DD-<slug>.md`）**：记录 `Baseline → Step 1..N → Final` 及全部「无收益 / 失败回滚」尝试。
+2. **可复用规律提炼 → 0~N 条通用技术增量（归并进 `wiki/` 与 `playbooks/`）**：仅限具备单变量或 Profiler 实证、可跨项目复用的规律。
+3. **噪音与业务专有项 → 明确丢弃**：纯业务 bugfix、一次性胶水脚本、无对照猜测改动不入库。
+
+---
+
+## 5. 「用了知识库但无收益 / 负优化」的反哺落位规则
+
+1. **必写处 A — 对应 `wiki/` 技术页**：在「何时别用与无收益场景」和「多硬件差异与适配矩阵」同步补写该芯片/模型架构下的无收益边界 + 根因 + 案例链接；
+2. **必写处 B — `cases/`**：单独验证建独立卡片标 `outcome: no-gain`（或 `failed`/`reverted`），多步调优则写入该专项案例的「尝试但无收益 / 失败回滚记录」表；
+3. **选写处 C — `playbooks/`**：若源于瓶颈或 Host/OS 误判，补一条到对应 L0 Playbook 的「常见误判清单」。
+
+---
+
+## 6. 合并 vs 新建、命名与扩容规范
+
+- **优先合并**：对已有技术的新硬件适配、新版本变化、新无收益边界或冲突修正，一律优先合并到旧文档；单篇超过 ~250 行再拆分。
+- **文件名规范**：全英文小写 `kebab-case`，禁止空格/中文/大写；`raw/` 与 `cases/` 加 `YYYY-MM-DD-` 前缀，`wiki/` 与 `playbooks/` 不加日期前缀。
+- **规模扩容**：文档总量接近 **120 篇** 时，为 `wiki/inference/`、`wiki/data-pipeline/`、`wiki/system/` 拆出二级 `index.md`（`scripts/check_kb.py` 原生支持递归校验）。

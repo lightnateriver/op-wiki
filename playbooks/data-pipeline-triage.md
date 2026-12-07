@@ -2,7 +2,10 @@
 title: "数据管线饥饿排查决策树"
 domain: data-pipeline
 granularity: L0
-bottleneck: [io-bound, cpu-bound, memory-cap, launch-bound]
+accelerator: [gpu, npu, cpu]
+chip: any
+interconnect: [numa, pcie, any]
+bottleneck: [io-bound, cpu-bound, memory-cap, launch-bound, numa-remote, os-sched]
 status: seed
 updated: 2026-12-08
 tags: [playbook, triage, data-pipeline, dataloader]
@@ -50,7 +53,8 @@ sources: []
 单卡测试正常、8 卡训练变慢时，90% 是因为：
 - `总 worker 数 = 卡数 × num_workers` 超出物理 CPU 核数或引发 OpenMP 线程乘数爆炸；
 - 8 卡同时从同一对象存储/目录抢元数据 IOPS；
-- 8 卡各自复制一份全量元数据索引导致宿主机内存被吃光。
+- 8 卡各自复制一份全量元数据索引导致宿主机内存被吃光；
+- 跨 NUMA 节点搬运数据或容器 cgroup 静默 CPU 限流（详见 [host-os-triage.md](host-os-triage.md)）。
 
 ## 3. 常见误判清单
 - **无脑调大 `num_workers` 和 `prefetch_factor`**：会指数级放大内存和 `/dev/shm` 占用，还可能把 CPU 切换开销打爆。
