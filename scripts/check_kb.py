@@ -3,8 +3,8 @@
 
 Checks:
 1. Required YAML frontmatter fields and enum values for all managed Markdown docs.
-2. Presence of a '何时别用' / 'When NOT to use' section in L1-L3 technique docs.
-3. No broken local Markdown links in index.md and cases/index.md.
+2. Presence of a '何时别用' / 'When NOT to use' / '无收益' section in L1-L3 technique docs.
+3. No broken local Markdown links in index.md and cases/index.md (and linked sub-indexes).
 4. No orphan managed docs missing from index.md (or linked sub-indexes) / cases/index.md.
 5. Freshness warning for non-concept, non-deprecated docs older than 180 days.
 """
@@ -21,14 +21,15 @@ ROOT = Path(__file__).resolve().parent.parent
 VALID_DOMAINS = {"concepts", "inference", "data-pipeline", "system"}
 VALID_GRANULARITIES = {"L0", "L1", "L2", "L3", "L4", "concept"}
 VALID_STATUSES = {"verified", "seed", "hypothesis", "deprecated"}
-VALID_OUTCOMES = {"success", "partial", "failed", "reverted"}
+VALID_OUTCOMES = {"success", "partial", "no-gain", "failed", "reverted"}
 MANAGED_DIRS = ("playbooks", "wiki", "cases")
 EXCLUDED_FILENAMES = {"index.md", "README.md"}
 
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NOT_TO_USE_RE = re.compile(
-    r"^##+\s+.*(何时别用|When\s+NOT\s+to\s+use|副作用|反例)", re.IGNORECASE | re.MULTILINE
+    r"^##+\s+.*(何时别用|When\s+NOT\s+to\s+use|无收益|No-Gain|副作用|反例)",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -63,7 +64,6 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str]:
 def extract_local_md_links(md_path: Path) -> list[Path]:
     """Return resolved local .md paths linked from md_path."""
     text = md_path.read_text(encoding="utf-8")
-    # Remove HTML comments so commented examples are ignored
     text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
     links: list[Path] = []
     for target in MD_LINK_RE.findall(text):
@@ -110,6 +110,7 @@ def main() -> int:
     errors: list[str] = []
     warnings: list[str] = []
     status_counts: dict[str, int] = {}
+    outcome_counts: dict[str, int] = {}
     today = dt.date.today()
 
     root_index = ROOT / "index.md"
@@ -178,10 +179,13 @@ def main() -> int:
                 if not meta.get(req):
                     errors.append(f"{rel}: case doc missing required field '{req}'")
             outcome = meta.get("outcome", "")
-            if outcome and outcome not in VALID_OUTCOMES:
-                errors.append(
-                    f"{rel}: invalid outcome '{outcome}' (expected one of {sorted(VALID_OUTCOMES)})"
-                )
+            if outcome:
+                if outcome not in VALID_OUTCOMES:
+                    errors.append(
+                        f"{rel}: invalid outcome '{outcome}' (expected one of {sorted(VALID_OUTCOMES)})"
+                    )
+                else:
+                    outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
             if path.resolve() not in cases_reachable:
                 errors.append(f"{rel}: orphan case not linked in cases/index.md")
         else:
@@ -189,12 +193,17 @@ def main() -> int:
                 errors.append(f"{rel}: orphan doc not linked in index.md (or any linked sub-index)")
 
         if granularity in {"L1", "L2", "L3"} and not NOT_TO_USE_RE.search(body):
-            errors.append(f"{rel}: L1-L3 optimization doc must include a '何时别用 / When NOT to use' section")
+            errors.append(
+                f"{rel}: L1-L3 optimization doc must include a '何时别用与无收益场景 / When NOT to use' section"
+            )
 
     print(f"op-wiki check summary: {len(managed_files)} managed doc(s) scanned")
     if status_counts:
         summary = ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items()))
         print(f"  status breakdown: {summary}")
+    if outcome_counts:
+        summary = ", ".join(f"{k}={v}" for k, v in sorted(outcome_counts.items()))
+        print(f"  case outcomes: {summary}")
     if warnings:
         print(f"  warnings ({len(warnings)}):")
         for w in warnings:
