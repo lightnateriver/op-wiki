@@ -1,0 +1,74 @@
+---
+title: "混合视频解码（NVDEC/CPU）、H.265 非参考帧跳过与非阻塞 NVENC DMA"
+domain: data-pipeline
+granularity: L3
+accelerator: [gpu, cpu]
+chip: [5090, x86]
+interconnect: pcie
+bottleneck: [cpu-bound, compute, io-bound]
+model_arch: [vlm, data-only]
+hardware: "8x NVIDIA RTX 5090 (2 NVDEC engines/GPU, PCIe) + 256-vCPU Linux x86_64"
+stack: "PyAV 17.1 + PyNvVideoCodec 2.2.3 + CUDA 12.8 + PIL / OpenCV + FFmpeg"
+os_env: "Linux x86_64, 256 logical CPUs"
+status: verified
+updated: 2026-12-08
+tags: [video-decode, nvdec, nvenc, hevc, trail-n, pyav, pinned-memory, dma, hybrid-decode]
+sources:
+  - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
+---
+
+# 混合视频解码（NVDEC/CPU）、H.265 非参考帧跳过与非阻塞 NVENC DMA
+
+## 一句话结论
+> 在 8×RTX 5090（每卡 2 物理 NVDEC 引擎）高并发视频转码+抽取管线中，将每卡 NVDEC 并发锁在拐点 **`K=8`** 并以机会式 CPU 软解分流 `≤1080p` 溢出流，叠加 **ITU-T H.265 `TRAIL_N` 比特精确跳帧**与 **8 槽 Pinned Host Ring + GPU 2D Strided 裁剪**，可在零画质/零精度损失前提下消除 NVDEC 过载反噬与非阻塞流 UV 撕裂，并将 6 并发帧拷贝提速 **`4.3×`**、CPU 预处理总墙钟压降 **`-59%`**。
+
+## 适用前提（When to use）
+- **主导瓶颈**：视频流水线卡在 CPU 软解/缩放（`CPU-bound`）、单卡多进程抢占有限 NVDEC 硬件引擎引发延迟暴涨、或高并发非阻塞流提交 NVENC 时出现 DMA 拷贝瓶颈/花屏。
+- **负载特征**：大批量 1080p–4K H.264/HEVC/VP9/AV1 视频切分、稀疏抽帧（如 1–2 fps VLM 采样）与并发 NVENC 重编码。
+- **生效前置条件**：GPU 硬件解码器支持槽位限流（信号量/额度控制）；HEVC 码流具备标准 `hvcC`/Annex-B NAL 头信息。
+
+## 多硬件与平台适配矩阵（Hardware Matrix）
+
+| 平台 / 芯片 | 对应实现或关键开关 | 实证状态 | 典型收益与拐点 | 平台特有坑点 / 无收益边界 |
+| :--- | :--- | :--- | :--- | :--- |
+| NVIDIA RTX 5090 + x86 (`5090 / x86`) | `nvdec_credits=8` + `≤1080p` 混合 CPU 分流；8-slot pinned ring + `cuMemcpy2DAsync_v2`；PyAV 2t + `TRAIL_N` 跳帧 + `PIL.BICUBIC` | `verified` | 避开 `K=10` 悬崖（防 `session_nvdec +46–60%`）；6 并发 DMA `4.3×` 且 0 花屏；`PyAV 2t` 比特一致 `1.46×`、`TRAIL_N` 0 像素差 | `K>8` 触发驱动争用；`PyNvVideoCodec` 复用 surface 禁多线程预取；`sws_bicubic` 引发暗场色阶偏移 |
+| 数据中心 NVIDIA GPU (`h100 / l40s / gb300`) | 按物理 NVDEC 引擎数重新探测 `K` 拐点 | `hypothesis` | 物理 NVDEC 数量与驱动会话上限不同于消费卡，拐点需实测 | 切勿直接沿用 `K=8`，需先跑 `K=1..N` 进程级扩展探针 |
+| Ascend NPU (`910b / 910c`) | DVPP 硬件编解码引擎（非 NVDEC/NVENC） | `hypothesis` | 概念可借鉴（硬件解码槽位限流 + 非参考帧预过滤） | 底层 API 与内存对齐约束完全不同，须独立实测 |
+
+## 核心优化机制（单变量与探针实证）
+1. **RTX 5090 NVDEC `K=8` 拐点与机会式混合解码（`单变量` 扩展探针 + 对照实验）**：
+   - 进程级扩展探针（`K=1..10`）实测：RTX 5090 双物理 NVDEC 引擎吞吐在 `K=8` 达峰；超过 8 路后上下文与驱动锁争用剧烈。
+   - **解法**：保持 `nvdec_credits ≤ 8`，并在解码循环完成后**立即提前归还槽位**（绝不在后续封装/收尾阶段占坑）；当编码并发需扩至 6 路/卡时，对像素量 `≤ 2.5M`（`≤1080p`）且抢不到 NVDEC 槽的溢出任务，机会式切到异步 CPU 软解（限每卡 `≤3` 路 CPU 溢出），自动把稀缺 NVDEC 留给 2K–4K/VP9/AV1 源。
+2. **8 槽 Pinned Host Ring + GPU 2D Strided 裁剪根治非阻塞流 NVENC 竞态（`单变量` 实证）**：
+   - **根因**：使用 `CU_STREAM_NON_BLOCKING(1)` 提交编码帧时，若宿主机复用 pageable 或未同步的临时缓冲，高并发异步 DMA 会在拷贝完成前被下一帧覆写，导致静默 UV 撕裂/花屏。
+   - **解法**：保留 `CU_STREAM_NON_BLOCKING(1)`，改用 **8 槽 pinned host 环形缓冲 + 单次 `memmove` + `cuMemcpy2DAsync_v2` GPU 侧 2D 跨距裁剪**（Y 平面零拷贝，UV 平面 `cv2.merge`）。结果：彻底消除花屏，且 6 并发吞吐较旧 pageable 拷贝快 **`4.3×`**。
+3. **ITU-T H.265 `TRAIL_N` 比特精确非参考帧跳过 + 解码/缩放精度权衡（`单变量` 实证）**：
+   - **解码加速**：将 `decord 1t + torchvision`（`1,315–1,902 ms/clip`）换为 `PyAV 2t + torchvision`，单线程比特精确提速 **`1.46×`**（`mean_px_diff=0.0000`, `cos=1.000000`）。
+   - **H.265 规范级非参考帧预过滤**：解析 `hvcC` header、校验 `forbidden_zero_bit`，在解码序因果安全窗口内直接丢弃最高 `TemporalId` 的非参考 `TRAIL_N` NAL 包，实测全量 `174k+` 切片 **`max_abs_pixel_diff = 0`（100% 比特精确，零回退）**。
+   - **Resize 精度 vs 延迟权衡**：`cv2.INTER_AREA` 极快（`13.9 ms`，`21×` 快于 `torchvision`），但纯缩放对 VLM 余弦为 `0.99885 (min=0.9961)`；`PIL.Image.Resampling.BICUBIC` 仅多耗 `+34 ms/clip` CPU（0 GPU 成本），即将纯缩放精度抬升至 **`0.99936 (min=0.9988)`**（最坏误差缩小 `3.3×`），在 CPU 有余量时优先选 `PIL.BICUBIC`。
+
+## 何时别用与无收益场景（When NOT to use / No-Gain）
+
+### 无明显收益场景（No-Gain）
+- **密集全帧采样（无跳帧空间）或全 I 帧 / 低 B 帧码流**：若下游需要解码几乎所有帧，或码流不含可安全丢弃的最高层 `TRAIL_N` 非参考包，非参考帧跳过收益接近 `0`。
+- **宿主机 CPU 已 100% 饱和时的混合 CPU 分流**：当 CPU 核无余量时，开启机会式 CPU 解码只会加剧核争抢，须先限制每卡最大 CPU 溢出路数或保持纯 NVDEC。
+
+### 负优化与副作用（Regression / Pitfalls）
+- **盲目调高 `nvdec_credits` 至 `K=10`（或 6 路纯 NVDEC Encode）**：实测 `session_nvdec` 暴涨 **`+46–60%`**、`encoder_startup` 暴涨 **`+70–90%`**、并发视觉质检退化 **`+10–21%`**，新增并发的 `~91%` 收益被上下文争用吞噬，且显存多占 `+1.91 GiB`。关联实证：[多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)。
+- **在 NVDEC 已高负载的管线中把 VLM 预处理迁到 GPU NVDEC 并缩减 CPU 池**：单卡孤立测速虽达 `4.69×`，但端到端实测 Warm 暴跌 **`+837.4 s（-40%）`**——因其他阶段占满槽位导致 **`93.9%`（`41,031/43,718`）准入超时回退**、`6.1%` 触发小显存配额 OOM，同时减半的 CPU 池令回退吞吐腰斩。
+- **多线程 NVDEC→NVENC 帧预取**：实测 `0.99×`（受 Python GIL 与驱动锁串行化无增益）且因 `PyNvVideoCodec` 复用底层 CUDA 解码 surface 导致多线程帧内容混叠（`exact=False`）。
+- **用 FFmpeg `sws_bicubic` 融合色域转换与缩放**：实测在暗场 BT.709 帧上产生 `2–3` 级色阶偏移，导致 VLM 输出出现严重离群（`min_cosine` 暴跌至 `0.8057`）；更换为 `PIL.BICUBIC` 后离群归零（`min_cosine = 0.9919`）。
+
+## 关键配置与落地要点
+- 先运行单卡进程级 NVDEC 扩展探针（`K=1..12`）锁定硬件拐点，再设全局信号量上限 `nvdec_credits`。
+- 离线 8-bit H.264/HEVC 批量解码优先走 C++ 无 GIL 批量封装（如 `capacity = min(16, 2×stage)`），严控显存缓冲上限防单进程 OOM。
+- `PyAV` 进程内解码显式设置解码线程（如 `2t`）与 OpenCV `cv2.setNumThreads(1)`，避免多 Actor 线程乘数爆炸。
+
+## 验证方式与观测指标（How to verify）
+- **必看指标**：`nvidia-smi dmon` 的 `DEC / ENC` 利用率、各阶段 `nvdec_wait` vs `session_nvdec` vs `encoder_startup` 拆分耗时、解码像素 `max_abs_pixel_diff`、下游模型全量余弦 `p01 / min`（防暗场色偏或 UV 撕裂）。
+- **Profiler 证据**：调整 `nvdec_credits` 后观察单路 `session_nvdec` 时长是否突增；检查非参考帧跳帧回退率（正常应为 `0%`）。
+
+## 实证案例与关联条目
+- 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
+- L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
+- 正向与回滚实证：[8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)

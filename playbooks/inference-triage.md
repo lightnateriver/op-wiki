@@ -35,7 +35,8 @@ sources: []
 | **TPOT 正常，但 P99 剧烈抖动（尖刺）** | 对照时间轴看尖刺是否与大 Prefill、GC、KV Preemption 或 Host 限流/THP 重合 | **Prefill 抢占 Decode**、**KV 驱逐重算** 或 **Host OS 抖动（`os-sched`）** | **L2/L1**：Chunked Prefill、控制 `max_num_batched_tokens`、PD 分离；Host 抖动转查 [host-os-triage.md](host-os-triage.md) |
 | **多卡扩展效率差（TP=4/8 提速弱）** | 看 Nsight / msprof 中 NCCL / HCCL AllReduce 与 All2All 占比，并查拓扑 | **通信受限（Comm-bound）**（如 5090 纯 PCIe、跨节点或跨非直连拓扑） | **L1/L3**：核对 `wiki/hardware/` 对应芯片互联卡（优先 NVLink/NVL72/HCCS 域内 TP，纯 PCIe 优先 DP/量化单卡）、通信计算重叠 |
 | **吞吐上不去，KV Cache 远未打满** | 检查 `max_num_seqs`、请求到达并发、Tokenizer/API Server CPU | **上游供给/框架调度/CPU 预处理瓶颈** | **L2**：压测发压端、异步 Tokenizer/Detokenizer、多 Worker API 进程 |
-| **显存 OOM 或频繁 Preemption** | 看权重显存 + 激活峰值 + KV Cache 分配比例 + CUDA Graph 显存 | **显存容量受限（Memory-cap）** | **L2/L3**：降 `gpu_memory_utilization` 排查碎片、开启 KV 量化/权重量化、限制 `max_model_len` / CUDA Graph 捕获档位 |
+| **显存 OOM、频繁 Preemption，或整卡显存尚有 20+ GiB 空闲却突发 5–26 s 单步尖刺** | 检查 `torch.cuda.memory_stats()["num_alloc_retries"]`、单进程 `per_process_memory_fraction`、KV 分配比例与 CUDA Graph 显存 | **显存容量受限（Memory-cap）** 或 **过紧的进程级显存配额触发 `CUDACachingAllocator` 重试风暴** | **L2/L3**：多进程共卡优先调宽 `memory_fraction` 至 `retries==0` 并释放中间张量（详见 [NVIDIA RTX 5090 档案](../wiki/hardware/nvidia-5090.md)）；单服务场景再做 KV/权重量化与捕获档位收敛 |
+| **消费级 Blackwell（如 RTX 5090）切 FP16 或 8-bit 量化后端到端几乎无提速** | 确认是否开启 `allow_fp16_accumulation=True`、是否触发 SM90 专属路径报错，以及 VLM 推理是否被同机 NVDEC/NVENC/CPU 掩盖 | **默认 FP16 走 FP32 累加** 或 **多阶段管线已非计算瓶颈（量化收益被重叠稀释）** | **L3**：先做满无损 BF16 优化，再按 [Blackwell 精度与 VLM 量化权衡](../wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) 评估端到端增量与精度代价 |
 
 ## 2. 二分排查步骤
 
@@ -55,3 +56,4 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 - **只看 `nvidia-smi` 的 GPU-Util**：该指标反映“一段时间内有 kernel 在跑的比例”，哪怕只有 1 个极小 kernel 或通信等待也能显示 90%+，必须看 Nsight 的 SM Active / Tensor Active / DRAM Throughput。
 - **单并发测 TPOT 下结论**：低并发下最容易被 CPU launch 或权重读带宽主导，与高并发稳态瓶颈完全不同。
 - **忽略 Prefix Cache 命中导致的测试失真**：压测重复 Prompt 若未区分冷/热缓存，会把 Prefill 延迟测得虚低。
+- **凭孤立 GEMM 微基准盲上低精度量化**：在多引擎流水重叠的异构管线（如 SM + NVDEC + NVENC + CPU 并跑）中，即便 MXFP8 孤立算力达 BF16 的 `2.64×`，端到端增益也可能 `< 2%` 却把精度误差放大数倍；务必先做同口径端到端单变量 A/B。

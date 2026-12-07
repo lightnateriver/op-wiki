@@ -34,7 +34,9 @@ sources: []
 | **CPU 利用率不高，但 `iowait` 高或读吞吐远低于盘/网带宽** | `iostat -xz 1`、网络监控、查看单文件大小与 IOPS | **小文件随机读 / 元数据 IOPS 受限（IO-bound）** | **L1**：合并打包为顺序大文件（WebDataset / Parquet / MDS 分片）、调大顺序预读与并发读流 |
 | **CPU 核打满（接近 100%），IO 很闲** | `htop` / `py-spy` 采样子进程热点函数 | **CPU 解码 / 反序列化 / 数据增强瓶颈（CPU-bound）** | **L1/L3**：高耗时固定预处理离线化、换更快的解码器或 GPU 解码（DALI/nvJPEG）、用 Arrow/mmap 减少 Python 反序列化拷贝 |
 | **加 `num_workers` 反而变慢或报 `Bus error` / OOM** | 检查 `/dev/shm` 使用率、宿主机内存、各 Worker 内存与 OpenMP/OpenCV 线程数 | **多进程线程爆炸（CPU 争抢）** 或 **共享内存 `/dev/shm` / Copy-on-Write 内存膨胀** | **L2/L3**：限制 worker 内 `OMP_NUM_THREADS=1` / `cv2.setNumThreads(0)`、扩容 `/dev/shm`、避免在 Dataset 里存大 Python dict/list（改 Arrow/numpy mmap） |
-| **数据已就绪，但 Profiler 显示大段 `cudaMemcpy` 阻塞** | 看 PyTorch Profiler 中 `aten::to` / `H2D` 是否与前一步计算重叠 | **同步 H2D 拷贝未与计算 Overlap** | **L2**：开启 `pin_memory=True` + `to(device, non_blocking=True)` + 异步 prefetcher stream |
+| **数据已就绪，但 Profiler 显示大段 `cudaMemcpy` 或 `pin_memory` 阻塞** | 看 PyTorch Profiler 中 `aten::to` / `pin_memory` 是否阻塞计算流 | **同步 H2D 拷贝或同步锁页内存分配未 Overlap** | **L2/L3**：复用双缓冲 Pinned Ring + `to(device, non_blocking=True)` + 独立 Copy Stream（详见 [Blackwell 精度与无损优化](../wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)） |
+| **Ray Data 多卡管线周期性全机冻结 30–40 s，或报 `backpressured:tasks(ResourceBudget)`** | 查 Driver 日志是否卡在 Dashboard `/api/v0/tasks`，核对常驻 Actor `num_cpus` 总和与宿主机核数 | **IssueDetector 同步阻塞事件循环** 或 **Ray 逻辑核被常驻 Actor 占满饿死内部算子** | **L2**：清空 `issue_detectors_config.detectors`、给高并发 CPU Actor 设小数 `num_cpus`、小块 + LRU 派发（详见 [Ray Data 调度与背压治理](../wiki/data-pipeline/ray-data-scheduling-and-backpressure.md)） |
+| **视频管线增加 GPU 硬解并发后，单路解码/编码启动时长反暴涨 50%+** | 用进程级 `K=1..N` 探针测单卡 NVDEC 扩展曲线，对照 `nvidia-smi dmon` 的 `DEC/ENC` 与各阶段等待 | **突破单卡物理 NVDEC 引擎并发拐点**（如 RTX 5090 `K=8`）引发驱动/上下文争用 | **L3**：锁定 `nvdec_credits`、解码完提前归还槽位、对 `≤1080p` 溢出流走机会式 CPU 软解（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)） |
 
 ## 2. 二分排查步骤
 
@@ -60,3 +62,5 @@ sources: []
 - **无脑调大 `num_workers` 和 `prefetch_factor`**：会指数级放大内存和 `/dev/shm` 占用，还可能把 CPU 切换开销打爆。
 - **忽略 Python 对象跨 fork 的写时复制（CoW）**：Python 引用计数每次读取都会修改对象头，触发页面复制导致每个 worker 独享一份内存；大索引应存成 `numpy` / `pyarrow` / `mmap` 只读缓冲区。
 - **只看平均 `data_time` 不看 P99**：分布式训练受木桶效应支配，只要 1 张卡偶发慢 IO（straggler），所有卡都会在 AllReduce 处空等。
+- **凭单卡孤立测速就把全链路视频预处理全切到 GPU NVDEC**：单卡空闲时 NVDEC 虽比 CPU 软解快数倍，但若同卡还有其他阶段高并发占满 NVDEC 槽位，会触发 >90% 准入超时回退并拖垮全链路（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)）。
+- **用 `sws_bicubic` 融合缩放替代高精度缩放不做暗场抽检**：部分码流（如暗场 BT.709）会产生色阶偏移导致下游视觉模型出现严重余弦离群，换缩放后端务必抽检全量 `p01/min` 精度。

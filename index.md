@@ -23,7 +23,7 @@
 | [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE | `seed` |
 | [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE | `seed` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
-| [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB） | `seed` |
+| [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
 | [NVIDIA H100 硬件约束档案](wiki/hardware/nvidia-h100.md) | GPU | `h100` | NVLink 4.0 / PCIe / IB | `seed` |
 | [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB | `seed` |
 
@@ -45,17 +45,17 @@
 - _（待沉淀：Chunked Prefill / Continuous Batching、KV Cache 管理、CUDA Graph vs ACL Graph、Speculative Decoding 等）_
 
 ### 数据管线优化（Data Pipeline · L2）
-- _（待沉淀：PyTorch DataLoader 并发与 `/dev/shm`、Ray Data / DALI 流水线、异步 Prefetch 与 H2D Overlap 等）_
+- [Ray Data 多阶段流式管线调度、背压与周期冻结治理](wiki/data-pipeline/ray-data-scheduling-and-backpressure.md) — `verified` · `chip: 5090, x86` · 根除 40 s `IssueDetector` 冻结、小数 `num_cpus` 解锁 `ResourceBudget` 饿死、LRU 均衡与单分片直通（含 `tasks_in_flight=1` 回滚反例）。
 
 ---
 
 ## L3 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝）
 
 ### 推理优化（Inference · L3）
-- _（待沉淀：FP4/FP8/INT8 权重与 KV 量化多硬件矩阵、FlashAttention/FlashInfer、算子融合、NCCL/HCCL 通信重叠等）_
+- [Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化](wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) — `verified` · `chip: 5090` · `sm_120` BF16/FP16-acc16/FP8/MXFP8 算力实测、VLM 激活离群保护、无损 BF16 融合与均衡管线量化无收益边界。
 
 ### 数据管线优化（Data Pipeline · L3）
-- _（待沉淀：Arrow/mmap 零拷贝反序列化、图像/视频解码卸载、内存对齐与 Pin Memory 细节等）_
+- [混合视频解码（NVDEC/CPU）、H.265 非参考帧跳过与非阻塞 NVENC DMA](wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) — `verified` · `chip: 5090, x86` · 5090 NVDEC `K=8` 拐点与机会式 CPU 分流、8 槽 Pinned Ring 根除 UV 撕裂、`TRAIL_N` 比特精确跳帧（含 4 项回滚/踩坑反例）。
 
 ---
 
