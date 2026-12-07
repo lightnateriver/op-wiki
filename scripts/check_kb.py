@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Zero-dependency structural linter for op-wiki.
+
+Checks:
+1. Required YAML frontmatter fields and enum values for all managed Markdown docs.
+2. Presence of a '何时别用' / 'When NOT to use' section in L1-L3 technique docs.
+3. No broken local Markdown links in index.md and cases/index.md.
+4. No orphan managed docs missing from index.md (or linked sub-indexes) / cases/index.md.
+5. Freshness warning for non-concept, non-deprecated docs older than 180 days.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+VALID_DOMAINS = {"concepts", "inference", "data-pipeline", "system"}
+VALID_GRANULARITIES = {"L0", "L1", "L2", "L3", "L4", "concept"}
+VALID_STATUSES = {"verified", "seed", "hypothesis", "deprecated"}
+VALID_OUTCOMES = {"success", "partial", "failed", "reverted"}
+MANAGED_DIRS = ("playbooks", "wiki", "cases")
+EXCLUDED_FILENAMES = {"index.md", "README.md"}
+
+MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+NOT_TO_USE_RE = re.compile(
+    r"^##+\s+.*(何时别用|When\s+NOT\s+to\s+use|副作用|反例)", re.IGNORECASE | re.MULTILINE
+)
+
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse flat YAML frontmatter without third-party packages."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, text
+    end_idx = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx is None:
+        return None, text
+
+    meta: dict[str, str] = {}
+    for raw in lines[1:end_idx]:
+        line = raw.strip()
+        if not line or line.startswith("#") or ":" not in line:
+            continue
+        key, val = line.split(":", 1)
+        val = val.split("#", 1)[0].strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        meta[key.strip()] = val
+
+    body = "\n".join(lines[end_idx + 1 :])
+    return meta, body
+
+
+def extract_local_md_links(md_path: Path) -> list[Path]:
+    """Return resolved local .md paths linked from md_path."""
+    text = md_path.read_text(encoding="utf-8")
+    # Remove HTML comments so commented examples are ignored
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    links: list[Path] = []
+    for target in MD_LINK_RE.findall(text):
+        target = target.strip()
+        if not target or target.startswith(("http://", "https://", "#", "mailto:")):
+            continue
+        target_no_anchor = target.split("#", 1)[0]
+        if not target_no_anchor.endswith(".md"):
+            continue
+        links.append((md_path.parent / target_no_anchor).resolve())
+    return links
+
+
+def collect_index_graph(entry_index: Path, errors: list[str]) -> set[Path]:
+    """Follow index.md and any linked sub-index.md files, reporting dead links."""
+    visited_indexes: set[Path] = set()
+    reachable_docs: set[Path] = set()
+    queue = [entry_index.resolve()]
+
+    while queue:
+        idx = queue.pop(0)
+        if idx in visited_indexes:
+            continue
+        visited_indexes.add(idx)
+        if not idx.exists():
+            errors.append(f"Missing index file: {idx.relative_to(ROOT)}")
+            continue
+        for target in extract_local_md_links(idx):
+            try:
+                rel = target.relative_to(ROOT)
+            except ValueError:
+                continue
+            if not target.exists():
+                errors.append(f"Dead link in {idx.relative_to(ROOT)} -> {rel}")
+                continue
+            reachable_docs.add(target)
+            if target.name == "index.md" and target not in visited_indexes:
+                queue.append(target)
+
+    return reachable_docs
+
+
+def main() -> int:
+    errors: list[str] = []
+    warnings: list[str] = []
+    status_counts: dict[str, int] = {}
+    today = dt.date.today()
+
+    root_index = ROOT / "index.md"
+    cases_index = ROOT / "cases" / "index.md"
+    reachable = collect_index_graph(root_index, errors)
+    cases_reachable = collect_index_graph(cases_index, errors) if cases_index.exists() else set()
+
+    managed_files: list[Path] = []
+    for folder in MANAGED_DIRS:
+        base = ROOT / folder
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*.md")):
+            if path.name in EXCLUDED_FILENAMES:
+                continue
+            managed_files.append(path)
+
+    for path in managed_files:
+        rel = path.relative_to(ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
+        meta, body = parse_frontmatter(text)
+        if meta is None:
+            errors.append(f"{rel}: missing YAML frontmatter")
+            continue
+
+        for req in ("title", "domain", "granularity", "status", "updated"):
+            if not meta.get(req):
+                errors.append(f"{rel}: missing required frontmatter field '{req}'")
+
+        domain = meta.get("domain", "")
+        if domain and domain not in VALID_DOMAINS:
+            errors.append(f"{rel}: invalid domain '{domain}' (expected one of {sorted(VALID_DOMAINS)})")
+
+        granularity = meta.get("granularity", "")
+        if granularity and granularity not in VALID_GRANULARITIES:
+            errors.append(
+                f"{rel}: invalid granularity '{granularity}' (expected one of {sorted(VALID_GRANULARITIES)})"
+            )
+
+        status = meta.get("status", "")
+        if status:
+            if status not in VALID_STATUSES:
+                errors.append(
+                    f"{rel}: invalid status '{status}' (expected one of {sorted(VALID_STATUSES)})"
+                )
+            else:
+                status_counts[status] = status_counts.get(status, 0) + 1
+
+        updated = meta.get("updated", "")
+        if updated:
+            if not DATE_RE.match(updated):
+                errors.append(f"{rel}: invalid 'updated' date '{updated}' (expected YYYY-MM-DD)")
+            else:
+                try:
+                    u_date = dt.date.fromisoformat(updated)
+                    age_days = (today - u_date).days
+                    if age_days > 180 and granularity != "concept" and status != "deprecated":
+                        warnings.append(
+                            f"{rel}: last updated {age_days} days ago ({updated}); review for staleness"
+                        )
+                except ValueError:
+                    errors.append(f"{rel}: non-existent calendar date '{updated}'")
+
+        if rel.startswith("cases/"):
+            for req in ("hardware", "stack", "outcome"):
+                if not meta.get(req):
+                    errors.append(f"{rel}: case doc missing required field '{req}'")
+            outcome = meta.get("outcome", "")
+            if outcome and outcome not in VALID_OUTCOMES:
+                errors.append(
+                    f"{rel}: invalid outcome '{outcome}' (expected one of {sorted(VALID_OUTCOMES)})"
+                )
+            if path.resolve() not in cases_reachable:
+                errors.append(f"{rel}: orphan case not linked in cases/index.md")
+        else:
+            if path.resolve() not in reachable:
+                errors.append(f"{rel}: orphan doc not linked in index.md (or any linked sub-index)")
+
+        if granularity in {"L1", "L2", "L3"} and not NOT_TO_USE_RE.search(body):
+            errors.append(f"{rel}: L1-L3 optimization doc must include a '何时别用 / When NOT to use' section")
+
+    print(f"op-wiki check summary: {len(managed_files)} managed doc(s) scanned")
+    if status_counts:
+        summary = ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items()))
+        print(f"  status breakdown: {summary}")
+    if warnings:
+        print(f"  warnings ({len(warnings)}):")
+        for w in warnings:
+            print(f"    [WARN] {w}")
+    if errors:
+        print(f"  errors ({len(errors)}):")
+        for e in errors:
+            print(f"    [ERR]  {e}")
+        return 1
+
+    print("  status: OK (0 errors)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,56 @@
+---
+title: "数据管线饥饿排查决策树"
+domain: data-pipeline
+granularity: L0
+bottleneck: [io-bound, cpu-bound, memory-cap, launch-bound]
+status: seed
+updated: 2026-12-08
+tags: [playbook, triage, data-pipeline, dataloader]
+sources: []
+---
+
+# 数据管线饥饿排查决策树
+
+> **状态说明**：本文件为初始 `seed` 排查骨架，后续结合你的实际数据形态（文本 Tokenize、多模态图文/视频解码、Parquet/WebDataset、PyTorch DataLoader / Ray Data / DALI）持续迭代，并链接具体 L1–L4 文档。
+> **核心铁律**：用 **“替换假数据（Synthetic / Cached Batch）”** 5 分钟内做完二分——先证明慢在数据管线而不是 GPU 计算，再沿 **存储 IO → 反序列化/解码 → CPU 变换 → 进程间传输（SHM/IPC） → H2D 拷贝** 逐段定位。
+
+## 0. 开查前必收基线信息
+- **数据形态与存储**：样本平均大小、文件数（是否百万小文件）、格式（Parquet / WebDataset tar / Arrow / 散落 jpg+json）、存储介质（本地 NVMe / 分布式文件系统 / 对象存储）。
+- **管线栈**：框架与版本（PyTorch DataLoader / Ray Data / Mosaic Streaming / DALI 等）、`num_workers`、`prefetch_factor`、`pin_memory`、`persistent_workers`、是否多卡 DDP/FSDP。
+- **硬件资源**：每卡可分到的 CPU 物理核数、宿主机内存与 `/dev/shm` 大小、网卡/磁盘理论带宽上限。
+- **基线指标**：单步 `data_time` vs `compute_time`、样本吞吐（samples/s 或 MB/s）、GPU 利用率波形。
+
+## 1. 症状分流表（Symptom → 第一检查项 → 瓶颈定性）
+
+| 观测症状 | 第一检查项 | 若成立，瓶颈大概率是 | 优先查看粒度与方向 |
+| :--- | :--- | :--- | :--- |
+| **GPU 利用率呈锯齿状（周期性掉到 0%）** | 统计每个 step 的 `data_time` 和 `step_time`；跑一轮纯内存假数据对比 | 若假数据下 GPU 立刻拉满 → **确认数据管线饥饿** | 进入 Step 2 定位具体阻塞段 |
+| **每个 Epoch 开头或固定间隔卡顿几秒到几十秒** | 检查 `persistent_workers`、是否每轮重建 worker / 扫描目录 / 读取大元数据索引 | **Worker 重建 / 文件列表元数据风暴 / 大随机 Shuffle 缓冲** | **L1/L2**：开 `persistent_workers`、预生成索引 manifest、改分片级顺序读 + 局部 Shuffle Buffer |
+| **CPU 利用率不高，但 `iowait` 高或读吞吐远低于盘/网带宽** | `iostat -xz 1`、网络监控、查看单文件大小与 IOPS | **小文件随机读 / 元数据 IOPS 受限（IO-bound）** | **L1**：合并打包为顺序大文件（WebDataset / Parquet / MDS 分片）、调大顺序预读与并发读流 |
+| **CPU 核打满（接近 100%），IO 很闲** | `htop` / `py-spy` 采样子进程热点函数 | **CPU 解码 / 反序列化 / 数据增强瓶颈（CPU-bound）** | **L1/L3**：高耗时固定预处理离线化、换更快的解码器或 GPU 解码（DALI/nvJPEG）、用 Arrow/mmap 减少 Python 反序列化拷贝 |
+| **加 `num_workers` 反而变慢或报 `Bus error` / OOM** | 检查 `/dev/shm` 使用率、宿主机内存、各 Worker 内存与 OpenMP/OpenCV 线程数 | **多进程线程爆炸（CPU 争抢）** 或 **共享内存 `/dev/shm` / Copy-on-Write 内存膨胀** | **L2/L3**：限制 worker 内 `OMP_NUM_THREADS=1` / `cv2.setNumThreads(0)`、扩容 `/dev/shm`、避免在 Dataset 里存大 Python dict/list（改 Arrow/numpy mmap） |
+| **数据已就绪，但 Profiler 显示大段 `cudaMemcpy` 阻塞** | 看 PyTorch Profiler 中 `aten::to` / `H2D` 是否与前一步计算重叠 | **同步 H2D 拷贝未与计算 Overlap** | **L2**：开启 `pin_memory=True` + `to(device, non_blocking=True)` + 异步 prefetcher stream |
+
+## 2. 二分排查步骤
+
+### Step 1：假数据对照实验（必做）
+构造一个常驻 GPU/内存的固定假 Batch 跑 50 step：
+- 吞吐几乎不变 → 瓶颈在训练/推理计算或通信，**立刻停止折腾 DataLoader**。
+- 吞吐暴涨 → 明确是数据管线问题，记下理论上限吞吐作为本次优化目标。
+
+### Step 2：裸吞吐测速（不经过模型）
+单独循环遍历 DataLoader（只计时取 batch，不做模型 forward），逐层剥离：
+1. **只读原始文件不解码** → 测出存储/网络读带宽上限；
+2. **加上解码与 Transform** → 定位是否卡在图像/视频/JSON/Tokenizer；
+3. **加上 `batch` 拼装与 H2D** → 定位是否卡在 `collate_fn`、IPC 序列化或未异步拷贝。
+
+### Step 3：盯紧多卡放大效应
+单卡测试正常、8 卡训练变慢时，90% 是因为：
+- `总 worker 数 = 卡数 × num_workers` 超出物理 CPU 核数或引发 OpenMP 线程乘数爆炸；
+- 8 卡同时从同一对象存储/目录抢元数据 IOPS；
+- 8 卡各自复制一份全量元数据索引导致宿主机内存被吃光。
+
+## 3. 常见误判清单
+- **无脑调大 `num_workers` 和 `prefetch_factor`**：会指数级放大内存和 `/dev/shm` 占用，还可能把 CPU 切换开销打爆。
+- **忽略 Python 对象跨 fork 的写时复制（CoW）**：Python 引用计数每次读取都会修改对象头，触发页面复制导致每个 worker 独享一份内存；大索引应存成 `numpy` / `pyarrow` / `mmap` 只读缓冲区。
+- **只看平均 `data_time` 不看 P99**：分布式训练受木桶效应支配，只要 1 张卡偶发慢 IO（straggler），所有卡都会在 AllReduce 处空等。
