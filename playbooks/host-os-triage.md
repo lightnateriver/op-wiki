@@ -51,3 +51,4 @@ sources: []
 - **在容器里只看 `lscpu` 和 `free -h`**：很多容器显示的是宿主机总核数和总内存，但实际被 cgroup 配额静默限流，必须读 `/sys/fs/cgroup/` 下的真实上限与 `nr_throttled`。
 - **把 x86 的进程/线程数经验照搬到 ARM64（鲲鹏 / Grace）**：ARM64 常具有更多物理核与更多 NUMA 节点，但单核频率与页大小（如 64KB）特征不同，需重新标定每 NUMA 节点的 worker 配比。
 - **忽略多卡之间的 Host 资源共享**：即使 GPU/NPU 算力完全独立，8 个推理/训练进程仍共享同一套宿主机内存带宽、Page Cache 与 PCIe Root。
+- **混淆任务账面内存预留与容器真实 cgroup 工作集，或忽略 `tmpfs` 扣减容器内存**：实测曾出现 184 个任务就绪、容器实际工作集仅 `31 GiB`（预算 `88 GiB`），却因共享阶段重复估算导致账面仅余 `0.46 GiB` 阻塞 `97%` 空槽；同时 `tmpfs` 暂存实占会直接计入容器 cgroup 内存限额（详见 [CPU 槽位调度与准入诊断](../wiki/data-pipeline/cpu-video-qc-slot-scheduling.md) 与 [Xeon 8378C 档案](../wiki/hardware/cpu-x86-xeon-8378c.md)）。

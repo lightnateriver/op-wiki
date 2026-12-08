@@ -2,6 +2,8 @@
 
 > 每次执行 `kb-harvest`、`kb-ingest`、`kb-lint` 或手动重大重构后，在顶部按倒序追加一行记录。
 
+- **2026-12-08** `[reconcile]` 合并 `harvest/2026-12-08-cpu-video-qc-pipeline` 并完成 5 处整合：去除 `cpu-x86-xeon-8378c.md` 多余 `model_arch` 与其余硬件卡对齐；打通 `ray-data-scheduling-and-backpressure.md` ↔ `cpu-video-qc-slot-scheduling.md` 双向互链；在 `video-decode-nvdec-hybrid-and-nonref-skip.md` 补齐 `xeon-8378c` 标签、调整矩阵排序并补正文第 6 条 CPU VP9 复用机制；合并 `data-pipeline-triage.md` 两条同类计时口径误判，并向 `host-os-triage.md` 反哺容器账面内存假阳性阻塞与 `tmpfs` 扣减陷阱。
+- **2026-12-08** `[harvest]` 新增 x86 CPU 视频质检多步消融、Xeon Platinum 8378C Worker 档案与 CPU 槽位调度页。反哺 VP9 窗口 CPU 收益及整批边界、AV1 顺序复用和 C++ 特征无收益、子任务全局插队与编码排空、续跑重复下载及部署失败。补充数据管线 L0 分流，未拆测收益留在案例。
 - **2026-12-08** `[reconcile]` 合并 `harvest/2026-12-08-rtx5090-av-pipeline` 并完成 5 处同类整合：将重复的两张 264-vCPU x86 卡合并为统一的 `wiki/hardware/cpu-x86-intel-f6m173.md`（删 `cpu-x86-generic.md` 并去 `model_arch` 限制）；解开 `video-decode-nvdec-hybrid-and-nonref-skip.md` 冲突并收拢 3 行 5090 硬件矩阵为 1 行、合并单路解码锁 `1` 线程与并发 `16→32` 拐点；将 5090 语音共卡 OOM 退避归位至 `nvidia-5090.md` 第 2 节显存专区；补齐 `playbooks/host-os-triage.md` PRoot/延迟导入路由并清理 `index.md` 冗余条目。
 - **2026-12-08** `[harvest]` 收录 [RTX 5090 质检后音视频离线管线消融](cases/2026-12-08-rtx5090-av-pipeline-ablation.md)。新增 Intel x86_64 Family 6 Model 173 档案、本地运行时与原生 CPU 准备、语音常驻解码两篇技术页。更新视频解码矩阵、RTX 5090 档案与数据管线排查树，反哺本地依赖收益不足、解码并发、缓存重编、显存退避和批次稳定性的边界。
 - **2026-12-08** `[reconcile]` 整合 `video-codec-evidence` 原始证据纠偏与存量场景分界：保留分母纠错（软编小 `15.1%` / 硬编大 `+17.8%`）、四路 `联合改动` 归因、NVDEC 89/100 源像素验收、隐式色彩转换回滚与 QSV 反例；恢复 `video-encode-codec-and-x264-pareto.md` 与 `nvidia-5090.md` 中 8×5090 整机 8 路 / 解锁 24 路 NVENC 与 CPU 饱和卸载场景分界；合并 `video-decode` 重复 5090 矩阵行、打通解码/编码隐式色彩失真互链，并统一新硬件卡 Frontmatter Schema（去 `model_arch` 限制）。

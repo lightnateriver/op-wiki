@@ -77,5 +77,6 @@ sources:
 
 ## 实证案例与关联条目
 - 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
+- 关联作业内槽位调度页：[CPU 视频质检的槽位调度、编码尾段与准入诊断](cpu-video-qc-slot-scheduling.md)（纯 CPU Ray Core 自定义槽位池与编码批次像素帧降序消排空）
 - L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
 - 正向与回滚实证：[8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×RTX 5090 六模型纯 FP16/BF16 TRT 视觉质检三轮复盘](../../cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md)
