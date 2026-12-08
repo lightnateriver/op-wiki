@@ -27,7 +27,7 @@ sources: []
 
 ## 瓶颈诊断证据
 - **下游全链路约束**：训练与质检阶段高频读取重编码产物，H.265 解码吞吐约比 H.264 慢 `~20%`；因此只有当 H.265 在同等画质下能带来显著存储压缩或编码加速时才值得切换。
-- **单卡硬编并发约束**：实测该 RTX 5090 驱动/环境配置下 NVENC 硬编会话并发上限仅 **2 路**，限制了中小分辨率下通过多并发拉满硬编的扩展性。
+- **单卡/整机硬编并发约束**：RTX 5090 单卡物理具备 3 个 NVENC 引擎，但默认消费卡驱动下 **8 卡整机仅能同时开 8 路 NVENC**（拉满 24 路需特定方式解锁）；本次单机受限测试环境下实测并发上限仅 **2 路**，进一步限制了中小分辨率下通过多并发拉满硬编的扩展性。
 
 ## 分步消融与收益记录
 
@@ -68,11 +68,11 @@ sources: []
 
 | 尝试的优化项 | 结果 | 实测指标变化 | 为什么没收益 / 失败根因 | 是否已反哺对应 Wiki |
 | :--- | :--- | :--- | :--- | :--- |
-| 将默认交付格式从 H.264 切换为 H.265（软编/硬编） | `no-gain` | 软编仅省 `2.3%`（`155.88 vs 159.51 MB`），硬编反而大 `+2.6%`（`188.19 vs 183.42 MB`），且下游解码慢 `~20%` | 0 B 帧 + 2 s 闭合 GOP + 高码率保留画质口径下，H.265 的压缩红利几乎消失，却把代价转嫁给高频解码的下游训练/质检 | [混合视频解码与编码选型](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) |
-| 用 RTX 5090 NVENC 全面替代 CPU 软编（常规混合分辨率） | `no-gain` | 总体积暴涨 **`+15.1%`**（`371.61 vs 315.39 MB`），常规中位速度反低于 CPU（`15.9–17.8` vs `39.9–42.0 FPS`） | 消费级/工作站驱动下 NVENC 并发上限仅 2 路 + 硬件编码电路压缩较粗放、VBR 码率偏高；NVENC 仅在 **4K 60fps** 重载下具备 `2.5–2.7×` 速度优势 | [RTX 5090 硬件卡](../wiki/hardware/nvidia-5090.md) · [混合视频解码与编码选型](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) |
-| x264 固定 CRF 18 下使用 `fast` / `medium` preset 追求更高压缩率 | `failed` | 速度降为 `12.8 / 10.1 FPS`（慢 **`1.9×–2.4×`**），体积反而增大 **`+4.4%–5.0%`**（`171.6 / 170.6` vs `163.4 MB`） | 固定 CRF 下不同 preset 改变了心理视觉/前瞻量化基准，`fast`/`medium` 未省体积反加倍消耗 CPU | [混合视频解码与编码选型](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) · [数据管线饥饿排查决策树](../playbooks/data-pipeline-triage.md) |
-| x264 仅将 `veryfast` 改为 `superfast` 而保持 `CRF 18` 不变 | `failed` | 速度 `+56%`，但体积暴涨 **`+69.5%`**（`163.4 → 276.9 MB`） | `superfast` 关闭了 MB-tree 与码率控制前瞻（单条实测重开 MB-tree + 10 帧前瞻即由 `3.36 → 1.64 MB`）；使用 `superfast` 必须同步将 CRF 上调至 `22` 才能兼得 `1.66×` 速度与 `-4.8%` 体积 | [混合视频解码与编码选型](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) |
+| 将默认交付格式从 H.264 切换为 H.265（软编/硬编） | `no-gain` | 软编仅省 `2.3%`（`155.88 vs 159.51 MB`），硬编反而大 `+2.6%`（`188.19 vs 183.42 MB`），且下游解码慢 `~20%` | 0 B 帧 + 2 s 闭合 GOP + 高码率保留画质口径下，H.265 的压缩红利几乎消失，却把代价转嫁给高频解码的下游训练/质检 | [视频重编码格式与 x264 帕累托选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) |
+| 用 RTX 5090 NVENC 全面替代 CPU 软编（常规混合分辨率） | `no-gain` | 总体积暴涨 **`+15.1%`**（`371.61 vs 315.39 MB`），常规中位速度反低于 CPU（`15.9–17.8` vs `39.9–42.0 FPS`） | 消费级默认驱动存在整机 8 路 NVENC 会话限制（本测试受限环境仅 2 路）+ 硬件编码电路压缩较粗放、VBR 码率偏高；NVENC 仅在 **4K 60fps** 重载（`2.5–2.7×`）或 Host CPU 吃满且已解锁多路会话时占优 | [RTX 5090 硬件卡](../wiki/hardware/nvidia-5090.md) · [视频重编码格式与 x264 帕累托选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) |
+| x264 固定 CRF 18 下使用 `fast` / `medium` preset 追求更高压缩率 | `failed` | 速度降为 `12.8 / 10.1 FPS`（慢 **`1.9×–2.4×`**），体积反而增大 **`+4.4%–5.0%`**（`171.6 / 170.6` vs `163.4 MB`） | 固定 CRF 下不同 preset 改变了心理视觉/前瞻量化基准，`fast`/`medium` 未省体积反加倍消耗 CPU | [视频重编码格式与 x264 帕累托选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) · [数据管线饥饿排查决策树](../playbooks/data-pipeline-triage.md) |
+| x264 仅将 `veryfast` 改为 `superfast` 而保持 `CRF 18` 不变 | `failed` | 速度 `+56%`，但体积暴涨 **`+69.5%`**（`163.4 → 276.9 MB`） | `superfast` 关闭了 MB-tree 与码率控制前瞻（单条实测重开 MB-tree + 10 帧前瞻即由 `3.36 → 1.64 MB`）；使用 `superfast` 必须同步将 CRF 上调至 `22` 才能兼得 `1.66×` 速度与 `-4.8%` 体积 | [视频重编码格式与 x264 帕累托选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) |
 
 ## 提炼的可复用规律与反哺清单
-- **硬件档案卡更新**：在 [NVIDIA RTX 5090 硬件约束档案](../wiki/hardware/nvidia-5090.md) 补充 NVENC 2 路并发上限约束及软硬编体积/4K 速度拐点。
-- **正向与无收益反哺**：已将 H.264 vs H.265、软编 vs NVENC 选型边界以及 x264 `Preset × CRF` 帕累托甜点与 `fast`/`medium` 反例合并至 [混合视频解码与编码选型](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) 与 [数据管线饥饿排查决策树](../playbooks/data-pipeline-triage.md)。
+- **硬件档案卡更新**：在 [NVIDIA RTX 5090 硬件约束档案](../wiki/hardware/nvidia-5090.md) 补充单卡 `2 NVDEC / 3 NVENC` 物理规格、默认驱动 8 卡整机 8 路 NVENC 会话限制及软硬编体积/4K 速度拐点。
+- **正向与无收益反哺**：已将 H.264 vs H.265、软编 vs NVENC 场景分界以及 x264 `Preset × CRF` 帕累托甜点与 `fast`/`medium` 反例独立沉淀至 [视频重编码格式与 x264 帕累托选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md)，并同步更新 [数据管线饥饿排查决策树](../playbooks/data-pipeline-triage.md)。

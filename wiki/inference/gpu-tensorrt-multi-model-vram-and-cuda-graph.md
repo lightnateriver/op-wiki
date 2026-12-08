@@ -43,8 +43,8 @@ sources:
    - 真实数据中短样本（如 `<2 s`、`T=4..16` 帧）若未覆盖在 TRT Profile 范围内会频繁回退 PyTorch eager 执行并加剧显存碎片。单独补编轻量短窗引擎（工作区仅 `384–884 MiB`）即可将回退压至 **`0 / 17,951`**。
 3. **浅层残差块 BF16 溢出护栏（`单变量` 实证）**：
    - 纯 FP16 TRT 引擎在 ViT 架构（如 V-JEPA2）处理极端黑帧（全 `0`）或过曝帧（全 `255`）时会触发 `NaN / Inf`；将敏感浅层（Block 0/1）与敏感读出/分类头（如 VideoMAE Head、LIQE LayerNorm、DINOv2 残差路径）锁定为 BF16/FP32，主体 GEMM/FMHA 仍跑 FP16，实现零溢出且保留 FP16 算力收益。
-4. **双 CUDA 流并发（`aux_stream`）+ GPU 常驻暂存消除 D2H 回拷（`Profiler实证`）**：
-   - 为后段模型（Clarity、VideoMAE）开辟独立辅助流 `_aux_stream` 与主计算流重叠执行，同时用省出的显存划出 `1.5 GiB` GPU 常驻 RGB 暂存池替代“先 D2H 卸回 CPU 再 H2D 回拷”（D2H 流量 `8.83 → 2.46 GB`，`-72%`），实测 VideoMAE 阶段提速 **`2.62×`**（`38.03 → 14.52 s/GPU`）、Clarity 提速 **`1.49×`**（`29.70 → 19.87 s/GPU`）。
+4. **双 CUDA 流并发（`aux_stream`）+ GPU 常驻暂存消除 D2H 回拷（`Profiler实证`，与选择性 CUDA Graph 及异步 CUVID 喂料协同）**：
+   - 为后段模型（Clarity、VideoMAE）开辟独立辅助流 `_aux_stream` 与主计算流重叠执行，同时用省出的显存划出 `1.5 GiB` GPU 常驻 RGB 暂存池替代“先 D2H 卸回 CPU 再 H2D 回拷”（D2H 流量 `8.83 → 2.46 GB`，`-72%`）；与下述选择性 CUDA Graph 及异步解码喂料协同下，Span 剖面实测 VideoMAE 阶段提速 **`2.62×`**（`38.03 → 14.52 s/GPU`）、Clarity 提速 **`1.49×`**（`29.70 → 19.87 s/GPU`）。
 5. **带显存守卫的选择性 CUDA Graph 捕获（`Profiler实证`）**：
    - 为固定或小桶静态 TRT 引擎开启 CUDA Graph（单引擎上限 `6` 个图、全局上限 `16` 个图、捕获前检查 `≥ 5.5 GiB` 空闲显存守卫），并**显式排除动态多维高显存模型（如 V-JEPA2）**，兼顾去 launch 开销与显存安全。
 

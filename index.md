@@ -56,7 +56,8 @@
 - [多模型共驻 TensorRT 显存治理、精度护栏与选择性 CUDA Graph](wiki/inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) — `verified` · `chip: 5090` · `USER_MANAGED` 共享工作区削峰（`-3.71 GiB/GPU`）、短/长窗分桶零回退、ViT 浅层 BF16 黑帧护栏、`aux_stream` 双流并发与选择性 CUDA Graph（含 `opt_level=5` + `MAX_B=16` 触发 Myelin `CUDA error 901` 回滚反例）。
 
 ### 数据管线优化（Data Pipeline · L3）
-- [混合视频解码（NVDEC/CPU）、H.265 非参考帧跳过与非阻塞 NVENC DMA](wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) — `verified` · `chip: 5090, x86` · 5090 NVDEC `K=8` 拐点、CUVID 异步 4 槽 unmap 环（CPU `-45.9%`）与 `40` 槽 LRU 上下文池、纯 PyAV 头探针（消 `2,505` 次 `ffprobe` fork）、8 槽 Pinned Ring + `cudaEvent` 围栏、H.264/H.265 软硬编及 x264 Preset/CRF 帕累托选型（含多项无收益与负优化反例）。
+- [混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA](wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) — `verified` · `chip: 5090, x86` · 5090 NVDEC `K=8` 拐点、CUVID 异步 4 槽 unmap 环（CPU `-45.9%`）与 `40` 槽 LRU 上下文池、纯 PyAV 头探针（消 `2,505` 次 `ffprobe` fork）、`TRAIL_N` 比特精确跳帧与多槽 Pinned Ring + `cudaEvent` 围栏。
+- [视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86` · CPU 软编 H.264 vs GPU NVENC 场景分界（含 8×5090 默认整机 8 路 NVENC 会话上限与 4K 60fps 反转点）、x264 `veryfast/CRF20` 与 `superfast/CRF22` 甜点及 `fast/medium`/H.265 反例。
 
 ---
 
