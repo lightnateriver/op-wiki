@@ -60,6 +60,8 @@ sources: []
 - 跨 NUMA 节点搬运数据或容器 cgroup 静默 CPU 限流（详见 [host-os-triage.md](host-os-triage.md)）。
 
 ## 3. 常见误判清单
+- **把整片端到端差值直接记为推理收益**。冻结相同媒体顺序和分片，分别记录端点分配、运行时准备、模型预热、对象存储暂存、热处理与写回。跨机器对照同时记录 CPU 配额、运行时指纹与并发，结合模型加载事件核验 READY 边界。 [同片音视频复测](../cases/2026-12-08-rtx5090-av-pipeline-ablation.md)
+- **看到检测慢就先排查 GPU 算子或加 CPU 数**。先比较模型服务耗时与首末请求派发跨度。在本地依赖相同的条件下，隔离兼容运行时和原生 CPU 执行，记录跟踪 CPU 时间和 cgroup 限流次数。 [原生 CPU 准备](../wiki/system/os-local-runtime-and-native-preprocessing.md)
 - **无脑调大 `num_workers` 和 `prefetch_factor`**：会指数级放大内存和 `/dev/shm` 占用，还可能把 CPU 切换开销打爆。
 - **忽略 Python 对象跨 fork 的写时复制（CoW）**：Python 引用计数每次读取都会修改对象头，触发页面复制导致每个 worker 独享一份内存；大索引应存成 `numpy` / `pyarrow` / `mmap` 只读缓冲区。
 - **只看平均 `data_time` 不看 P99**：分布式训练受木桶效应支配，只要 1 张卡偶发慢 IO（straggler），所有卡都会在 AllReduce 处空等。

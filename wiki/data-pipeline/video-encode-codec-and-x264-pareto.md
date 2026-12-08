@@ -75,7 +75,7 @@ sources:
 - **日志证据**：核对 FFmpeg 滤镜链日志无未计划自动色彩范围转换；NVENC 场景核对驱动实际生效并发路数与无 UV 撕裂。
 
 ## 实证案例与关联条目
-- 关联硬件卡：[NVIDIA RTX 5090](../hardware/nvidia-5090.md) · [Linux x86_64 CPU](../hardware/cpu-x86-generic.md) · [Intel Iris Xe](../hardware/intel-iris-xe.md)
+- 关联硬件卡：[NVIDIA RTX 5090](../hardware/nvidia-5090.md) · [Intel x86_64 264 vCPU Host](../hardware/cpu-x86-intel-f6m173.md) · [Intel Iris Xe](../hardware/intel-iris-xe.md)
 - 关联解码与 DMA 页：[混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA](video-decode-nvdec-hybrid-and-nonref-skip.md)
 - L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
 - 实证案例：[RTX 5090 视频编解码选型与 x264 Preset/CRF 消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) · [8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)

@@ -13,6 +13,7 @@ sources:
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
   - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
+  - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
 ---
 
 # NVIDIA RTX 5090 硬件约束档案
@@ -40,6 +41,7 @@ sources:
 - **多进程 `per_process_memory_fraction` 过紧陷阱（实测确认）**：在多进程共卡部署 PyTorch 推理时，若把单进程 `torch.cuda.set_per_process_memory_fraction` 压得过低（如 `0.195`），即便整卡 `gpu_free` 仍有 `> 20 GiB`，也会触发 `CUDACachingAllocator` 频繁 `retries`（单 batch 可暴增至 `5–26 s` 尖刺，占单阶段耗时 `71%`）；适当放宽配额（如 `0.225–0.235`）即可使 retries 归零。
 - **CUDA MPS 显存膨胀预警（实测确认）**：单卡 6+ 并发进程下开启 CUDA MPS 可明显提升并发吞吐（实测风暴压测 `+15.7%`），但 `nvidia-smi` 统计的物理显存显著上浮（压测曾推高至 `29.8 GiB`）；在 32 GB 显存红线下不可盲目开启，必须同步收紧各角色原生/PyTorch 显存预算。
 - **多模型 TensorRT 11.5 `USER_MANAGED` 共享工作区与 Myelin 图捕获坑（实测确认）**：32 GiB 卡共驻十余个 TRT 引擎时，全卡共享工作区由 `max(device_memory_size_v2)` 决定——收紧最高水位引擎的 `max_B` 与 `WORKSPACE` 预算可单卡净省 **`3.71 GiB`**（`6,302.6 → 2,592.0 MiB`）；切忌在 32 GiB 卡上盲目开启 `opt_level=5` + `MAX_B=16`（工作区膨胀 `+2.0–4.7 GiB` 且生成 Myelin `__myl_GathReshTran` 节点触发 `CUDA error 901` 迫使 CUDA Graph 禁用，端到端反慢 `+10.74 s`）。另 TRT 11.5 在 `sm_120` 建上下文时须改用 `ExecutionContextAllocationStrategy.USER_MANAGED` 且临时清除 `NVIDIA_TF32_OVERRIDE`。
+- **多模型常驻语音链路低余量 OOM 退避陷阱（实测确认）**：8 卡常驻共卡语音检测与识别链路中，重负载片后 ASR 推理卡显存余量跌至 **`2.3–2.8 GiB`** 即触发语言识别 OOM 与动态拆批，导致最慢分区 `421.8 s` 中高达 **`395 s` 耗在显式退避**（托管端最慢分区亦累计等待 `240 s`）；且仅将同卡分段解码器 KV 预算从 `8 → 4 GiB` 仍无法消除重试，须分别核算各角色活跃期与留足显存余量，绝不用 OOM 重试替代预算规划（详见 [音视频实证](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md#瓶颈诊断证据)）。
 
 ## 3. 媒体引擎物理规格与并发墙（NVDEC / NVENC 实测）
 - **物理引擎规格**：单卡 RTX 5090 配备 **2 个物理 NVDEC 引擎、3 个物理 NVENC 引擎**（8 卡机物理总计 16 NVDEC / 24 NVENC）。
@@ -59,9 +61,10 @@ sources:
 
 ## 5. Profiling 工具链与核心指标
 - **主力工具**：`nsys`、`ncu`、`nvidia-smi topo -m`、`nvidia-smi dmon`（同时监控 `SM / DEC / ENC / Mem` 四维）、PyTorch `torch.cuda.memory_stats()`（必盯 `num_alloc_retries`）。
-- **必看指标**：四引擎平衡度（SM / NVDEC / NVENC / Host CPU）、峰值显存余量、卡间负载偏斜度（SM max-min spread）、`num_alloc_retries`、PCIe 通信占比。
+- **必看指标**：四引擎平衡度（SM / NVDEC / NVENC / Host CPU）、峰值显存余量与 OOM/退避事件、卡间负载偏斜度（SM max-min spread / 最慢分区墙钟）、`num_alloc_retries`、PCIe 通信占比。
 
 ## 6. 关联实证案例与技术页
+- 常驻语音实验及 Host 环境见 [启动检查和批次稳定性](../inference/resident-decoding-and-batch-stability.md) 与 [受测 Intel x86_64 平台](cpu-x86-intel-f6m173.md)。
 - 正向多步消融案例：[8×RTX 5090 视频转码与多模态向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×RTX 5090 六模型纯 FP16/BF16 TRT 视觉质检管线三轮复盘](../../cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md)
 - 无收益与选型边界案例：[均衡管线 VLM 量化无收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md) · [H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
 - 关联技术页：[Blackwell 精度与 VLM 量化权衡](../inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) · [多模型 TRT 显存与选择性 CUDA Graph](../inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) · [混合视频解码与非阻塞 NVENC DMA](../data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) · [视频重编码格式与 x264 帕累托选型](../data-pipeline/video-encode-codec-and-x264-pareto.md) · [Ray Data 调度与背压治理](../data-pipeline/ray-data-scheduling-and-backpressure.md)

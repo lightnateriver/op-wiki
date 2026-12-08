@@ -30,6 +30,7 @@ sources: []
 | **进程内存持续上涨、多线程分配慢、fork 后内存暴涨或 `Bus error`** | `free -h`、`df -h /dev/shm`、查看是否用默认 `glibc malloc` 或在 Python Dataset 里存大 dict/list | **内存分配器锁争抢 / CoW 膨胀 / `/dev/shm` 不足（`memory-cap`）** | 对比 `LD_PRELOAD` 切换 `jemalloc`/`tcmalloc`、扩容 `--shm-size`、大索引改 `mmap`/`Arrow` 只读共享 |
 | **从 x86 迁到 ARM64（鲲鹏 / Grace）后内存占用异常高或性能不达预期** | `getconf PAGESIZE`（64KB vs 4KB）、`lscpu` 查 NUMA 数与单核频率 | **ARM64 64KB 页大小放大碎片 / 更多 NUMA 节点跨访** | 核查内存分配器对 64KB 页的适配、细化 NUMA 绑核、注意单线程 Python 逻辑对低单核频的敏感度 |
 | **纯 PCIe 多卡（如多卡 5090）或跨机通信带宽远低于理论值** | `lspci -vvv \| grep -i ACSCtl`、网卡中断亲和、IB/RoCE 与 `sysctl` 缓冲配置 | **PCIe ACS 绕行 CPU / 网卡与内核参数未调优（`comm`）** | 核查 BIOS/内核 PCIe ACS 设置、NIC 与加速卡同 NUMA 亲和、检查 NCCL/HCCL 日志是否 fallback |
+| **高并发子进程解码/准备慢，但常驻 GPU 模型服务耗时正常、首末请求派发跨度暴涨** | 对比模型服务耗时与首末请求派发跨度；检查是否运行在 **PRoot / 兼容层** 下、是否由解析子进程反复 `import torch/transformers`、及 cgroup v1/v2 真实配额 | **兼容层系统调用跟踪放大（PRoot）** 或 **轻量解析进程误加载重型推理框架（`os-sched` / `cpu-bound`）** | 保留 GPU 模型不变、将高并发 CPU 准备切至原生进程（实测 `27.48 → 8.52 s`）；轻量文本解析延迟导入框架（`25.6 → 0.2 s`）；详见 [本地运行时与原生 CPU 准备](../wiki/system/os-local-runtime-and-native-preprocessing.md) 与 [Intel x86_64 平台档案](../wiki/hardware/cpu-x86-intel-f6m173.md) |
 
 ## 2. 二分排查步骤
 

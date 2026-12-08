@@ -104,4 +104,4 @@ sources: []
 ## 提炼与回验入口
 
 - [编码与码控技术页](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) 收录单变量结论和回验边界。[解码、PTS 与像素验收](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) 收录配对原则和 QSV 诊断。
-- 硬件与宿主约束见 [RTX 5090](../wiki/hardware/nvidia-5090.md)、[通用 Linux x86_64 CPU](../wiki/hardware/cpu-x86-generic.md) 和 [Intel Iris Xe](../wiki/hardware/intel-iris-xe.md)。
+- 硬件与宿主约束见 [RTX 5090](../wiki/hardware/nvidia-5090.md)、[Intel x86_64 264 vCPU Host](../wiki/hardware/cpu-x86-intel-f6m173.md) 和 [Intel Iris Xe](../wiki/hardware/intel-iris-xe.md)。
