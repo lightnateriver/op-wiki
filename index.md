@@ -20,7 +20,7 @@
 
 | 硬件档案卡 | 类别 | `chip` 标签 | 互联重点 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE | `seed` |
+| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 64G、20 Cube/40 AIV、128 KB `L0C`、双分配器池与 SDMA/TDP 实测） | `verified` |
 | [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE | `seed` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
@@ -42,7 +42,7 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
-- _（待沉淀：Chunked Prefill / Continuous Batching、KV Cache 管理、CUDA Graph vs ACL Graph、Speculative Decoding 等）_
+- [Ascend NPU 序列并行量化 All-to-All 流水、异步队列限流与显存治理](wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) — `verified` · `chip: 910b, arm64` · 先 INT8 量化 Q/K + Scale 尾打包（砍 2,000 次小 A2A）+ `(2,3,2)` 三段流水 + SDMA + 静态池 `lag=0`/回退 `lag>=1` 限流 + LRU 缓冲池 + 纯 CPU 噪声预采样重叠（含 `O` INT8 A2A、次流争抢与动态路径 `lag=0` 级联 OOM 反例）。
 
 ### 数据管线优化（Data Pipeline · L2）
 - [Ray Data 多阶段流式管线调度、背压与周期冻结治理](wiki/data-pipeline/ray-data-scheduling-and-backpressure.md) — `verified` · `chip: 5090, x86` · 根除 40 s `IssueDetector` 冻结、小数 `num_cpus` 解锁 `ResourceBudget`、物理标定代价分片（8 卡极差 `1.58 s`）、Smith's Rule 门控前置与单分片直通（含 `tasks_in_flight=1` 及块间 `empty_cache()` 回滚反例）。
@@ -54,10 +54,11 @@
 ### 推理优化（Inference · L3）
 - [Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化](wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) — `verified` · `chip: 5090` · `sm_120` BF16/FP16-acc16/FP8/MXFP8 算力实测、VLM 激活离群保护、无损 BF16 融合与均衡管线量化无收益边界。
 - [多模型共驻 TensorRT 显存治理、精度护栏与选择性 CUDA Graph](wiki/inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) — `verified` · `chip: 5090` · `USER_MANAGED` 共享工作区削峰（`-3.71 GiB/GPU`）、短/长窗分桶零回退、ViT 浅层 BF16 黑帧护栏、`aux_stream` 双流并发与选择性 CUDA Graph（含 `opt_level=5` + `MAX_B=16` 触发 Myelin `CUDA error 901` 回滚反例）。
+- [Ascend 910B 稠密 INT8-PV Attention、K-Group 重缩放与 Ascend C 算子融合](wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) — `verified` · `chip: 910b` · 双模式 INT8-PV（8b/7b `P`）+ K-4096 尺度共享重缩放 + 扩散步层精度调度（DiT `-19.4%`、PSNR `30.95 dB`）、`FRACTAL_NZ` 线性层（84–91% 峰值）与 UB bank 错位/`PIPE_V` barrier 红线（含 128 KB `L0C` 交错 Cube1+Cube2 反慢 `+39.4%` 与融合 QKV NZ 反退反例）。
 
 ### 数据管线优化（Data Pipeline · L3）
 - [混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA](wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) — `verified` · `chip: 5090, x86` · 5090 NVDEC `K=8` 拐点、CUVID 异步 4 槽 unmap 环（CPU `-45.9%`）与 `40` 槽 LRU 上下文池、纯 PyAV 头探针（消 `2,505` 次 `ffprobe` fork）、`TRAIL_N` 比特精确跳帧与多槽 Pinned Ring + `cudaEvent` 围栏。
-- [视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86` · CPU 软编 H.264 vs GPU NVENC 场景分界（含 8×5090 默认整机 8 路 NVENC 会话上限与 4K 60fps 反转点）、x264 `veryfast/CRF20` 与 `superfast/CRF22` 甜点及 `fast/medium`/H.265 反例。
+- [视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86, 910b, arm64` · CPU 软编 H.264 vs GPU NVENC 场景分界（含 8×5090 默认整机 8 路 NVENC 会话上限与 4K 60fps 反转点）、x264 `veryfast/CRF20` 与 `superfast/CRF22` 离线甜点、ARM64 在线生成 `ultrafast/CRF18` + 4 槽环形封装实测及 `fast/medium`/H.265 反例。
 
 ---
 

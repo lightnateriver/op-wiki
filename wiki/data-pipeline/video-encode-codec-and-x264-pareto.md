@@ -3,7 +3,7 @@ title: "视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 P
 domain: data-pipeline
 granularity: L3
 accelerator: [cpu, gpu]
-chip: [5090, x86]
+chip: [5090, x86, 910b, arm64]
 interconnect: [single-card, pcie]
 bottleneck: [cpu-bound, io-bound, compute]
 model_arch: [data-only]
@@ -16,6 +16,7 @@ tags: [video-encode, h264, h265, nvenc, libx264, libx265, crf, preset, vmaf, psn
 sources:
   - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
+  - cases/2026-12-08-ascend-910b3-multimodal-dit-av-inference-ablation.md
 ---
 
 # 视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托
@@ -43,7 +44,7 @@ sources:
 | :--- | :--- | :--- | :--- | :--- |
 | x86 CPU + NVIDIA RTX 5090 (`x86 / 5090`) | CPU：`libx264 veryfast/CRF20`（均衡）或 `superfast/CRF22`（极速）；GPU：4K 60fps 或高 CPU 负载时走 NVENC（解锁会话 + 8-slot Pinned Ring） | `verified` | `veryfast/CRF20` 省存储 `-23.7%`；`superfast/CRF22` 快 `1.66×` 且 `-4.8%` 体积；NVENC 仅在 4K 60fps 快 `2.5–2.7×` | 默认驱动 8×5090 整机限 8 路 NVENC（受限环境 2 路下 `≤1080p` 速度反慢于 CPU）；NVENC 体积大 `+15.1%`；x264 `fast/medium` 更慢且更大 |
 | 数据中心 NVIDIA GPU (`h100 / l40s / gb300`) | 无消费卡整机 8 路 NVENC 驱动限制（注意部分纯计算卡无 NVENC，需查具体 SKU） | `hypothesis` | 具备物理 NVENC 的数据中心卡可按并发实测拐点 | 体积膨胀规律（实时硬件编 vs 软编）大概率仍成立，需实测 |
-| Ascend NPU / ARM64 (`910b / 910c / arm64`) | CPU `libx264`（NEON 优化）或 DVPP 硬编 | `hypothesis` | ARM64 单核频率与 NEON 效率不同于 x86，需重测 Preset 速度曲线 | 尚未实测，切勿照搬 x86 FPS 数值 |
+| Ascend NPU / ARM64 (`910b / arm64`) | **在线生成推理尾段异步封装**：4 槽 Pinned Ring + PyAV `libx264` `ultrafast / CRF 18`（`threads=0`）；离线重编码仍待独立标定 | `verified`（在线生成 768p 5s 封装） | `2→4` 槽 pinned ring 消 `slot_wait`（`0.33 s → 78–89 µs`）；`fast→ultrafast` 省 `-0.35 s`；`CRF 10→18` 再省 `-64 ms`（`2.849→2.785 s`）且体积 **`25.0 → 8.8 MB`（`-64.5%`）** | 仅验证在线生成尾段封装（追求极致低延迟，非离线最高压缩比）；离线大批量归档的 ARM64 `veryfast/superfast` 帕累托曲线与 DVPP 硬编仍待实测（`hypothesis`） |
 
 ## 核心优化机制（单变量实证）
 1. **x264 `Preset × CRF` 帕累托三档选型（较 `veryfast / CRF 18` 基线：`163.4 MB / 28.7 FPS`）**：
@@ -71,4 +72,4 @@ sources:
 - 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
 - 关联解码与 DMA 页：[混合视频解码（NVDEC/CPU）、异步 CUVID 与非阻塞 NVENC DMA](video-decode-nvdec-hybrid-and-nonref-skip.md)
 - L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
-- 实证案例：[H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) · [8×RTX 5090 视频转码与 2B VLM 管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)
+- 实证案例：[H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) · [8×RTX 5090 视频转码与 2B VLM 管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×Ascend 910B3 多模态音视频扩散推理多步消融复盘](../../cases/2026-12-08-ascend-910b3-multimodal-dit-av-inference-ablation.md)
