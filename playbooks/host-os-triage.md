@@ -9,7 +9,8 @@ bottleneck: [cpu-bound, numa-remote, os-sched, memory-cap, io-bound]
 status: seed
 updated: 2026-12-08
 tags: [playbook, triage, cpu, memory, numa, linux, os]
-sources: []
+sources:
+  - cases/2026-12-08-gb300-caption-serving-ablation.md
 ---
 
 # Host CPU、内存、NUMA 与操作系统瓶颈排查决策树
@@ -31,6 +32,7 @@ sources: []
 | **从 x86 迁到 ARM64（鲲鹏 / Grace）后内存占用异常高或性能不达预期** | `getconf PAGESIZE`（64KB vs 4KB）、`lscpu` 查 NUMA 数与单核频率 | **ARM64 64KB 页大小放大碎片 / 更多 NUMA 节点跨访** | 核查内存分配器对 64KB 页的适配、细化 NUMA 绑核、注意单线程 Python 逻辑对低单核频的敏感度 |
 | **纯 PCIe 多卡（如多卡 5090）或跨机通信带宽远低于理论值** | `lspci -vvv \| grep -i ACSCtl`、网卡中断亲和、IB/RoCE 与 `sysctl` 缓冲配置 | **PCIe ACS 绕行 CPU / 网卡与内核参数未调优（`comm`）** | 核查 BIOS/内核 PCIe ACS 设置、NIC 与加速卡同 NUMA 亲和、检查 NCCL/HCCL 日志是否 fallback |
 | **高并发子进程解码/准备慢，但常驻 GPU 模型服务耗时正常、首末请求派发跨度暴涨** | 对比模型服务耗时与首末请求派发跨度；检查是否运行在 **PRoot / 兼容层** 下、是否由解析子进程反复 `import torch/transformers`、及 cgroup v1/v2 真实配额 | **兼容层系统调用跟踪放大（PRoot）** 或 **轻量解析进程误加载重型推理框架（`os-sched` / `cpu-bound`）** | 保留 GPU 模型不变、将高并发 CPU 准备切至原生进程（实测 `27.48 → 8.52 s`）；轻量文本解析延迟导入框架（`25.6 → 0.2 s`）；详见 [本地运行时与原生 CPU 准备](../wiki/system/os-local-runtime-and-native-preprocessing.md) 与 [Intel x86_64 平台档案](../wiki/hardware/cpu-x86-intel-f6m173.md) |
+| **切换低精度权重后服务在 READY 前报形状错，或前后置对照只在共享环境异常** | 核对编译图是否重用旧布局，查询目标设备计算进程及平台分配，核对首末请求和进程时间线 | **编译缓存污染、启动资源冲突，或对照计时边界不明** | 先隔离编译产物；再查实际共卡重叠，证据不完整则用相同配置同卡重跑 |
 
 ## 2. 二分排查步骤
 
@@ -46,6 +48,11 @@ sources: []
 ### Step 3：热点采样定位用户态 vs 内核态
 - 用户态 Python/C++ 热点：`py-spy top` / `perf top`（重点看是否卡在 `malloc`/`free`、JSON/图像解码、锁竞争 `futex`）；
 - 内核态高 `sys%`：看是否卡在缺页中断（`page_fault` / THP compaction）、频繁小文件 `stat`/`open` 系统调用或网络中断争抢。
+
+### Step 4：隔离编译与共卡干扰
+
+- 切换 FP8 与 packed NVFP4 时，旧编译图可能仍带前一布局的输入断言。对照记录模型/运行时版本、量化格式、权重布局、后端与捕获配置，给不兼容组合分开缓存。核对实际 capture 后再测，启动失败归入冷启动故障。
+- 按设备核对分配状态、计算进程、显存和利用率。残余驱动显存、进程打开设备文件都只能作为排查线索；确认计算进程与正式区间是否重叠。共卡检查与最后一个 HTTP 完成标记出现竞态时，保留两条时间线并标记存疑。同配置重跑替代受影响的对照。见 [GB300 单卡案例](../cases/2026-12-08-gb300-caption-serving-ablation.md)。
 
 ## 3. 常见误判清单
 - **在容器里只看 `lscpu` 和 `free -h`**：很多容器显示的是宿主机总核数和总内存，但实际被 cgroup 配额静默限流，必须读 `/sys/fs/cgroup/` 下的真实上限与 `nr_throttled`。

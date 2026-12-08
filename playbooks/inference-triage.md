@@ -9,7 +9,8 @@ bottleneck: [compute, memory-bw, launch-bound, comm, memory-cap, cpu-bound, numa
 status: seed
 updated: 2026-12-08
 tags: [playbook, triage, inference, llm-serving]
-sources: []
+sources:
+  - cases/2026-12-08-gb300-caption-serving-ablation.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -37,17 +38,22 @@ sources: []
 | **吞吐上不去，KV Cache 远未打满** | 检查 `max_num_seqs`、请求到达并发、Tokenizer/API Server CPU | **上游供给/框架调度/CPU 预处理瓶颈** | **L2**：压测发压端、异步 Tokenizer/Detokenizer、多 Worker API 进程 |
 | **显存 OOM、频繁 Preemption，或整卡显存尚有 20+ GiB 空闲却突发 5–26 s 单步尖刺** | 检查 `torch.cuda.memory_stats()["num_alloc_retries"]`、单进程 `per_process_memory_fraction`、KV 分配比例与 CUDA Graph 显存 | **显存容量受限（Memory-cap）** 或 **过紧的进程级显存配额触发 `CUDACachingAllocator` 重试风暴** | **L2/L3**：多进程共卡优先调宽 `memory_fraction` 至 `retries==0` 并释放中间张量（详见 [NVIDIA RTX 5090 档案](../wiki/hardware/nvidia-5090.md)）；单服务场景再做 KV/权重量化与捕获档位收敛 |
 | **消费级 Blackwell（如 RTX 5090）切 FP16 或 8-bit 量化后端到端几乎无提速** | 确认是否开启 `allow_fp16_accumulation=True`、是否触发 SM90 专属路径报错，以及 VLM 推理是否被同机 NVDEC/NVENC/CPU 掩盖 | **默认 FP16 走 FP32 累加** 或 **多阶段管线已非计算瓶颈（量化收益被重叠稀释）** | **L3**：先做满无损 BF16 优化，再按 [Blackwell 精度与 VLM 量化权衡](../wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) 评估端到端增量与精度代价 |
+| **增大客户端 C 后吞吐停滞，或同一请求的完整 decode 变长** | 对照实际活跃 decode batch、Worker 首/末 token、API 输出队列、前缀命中和 KV 抢占 | **供给、共享计算、排空或 KV 容量**，从对应阶段归因 | **L2**：先隔离请求补队，再在共享与零命中下分别扫并发/显存。参见 [HTTP 准入与 Graph](../wiki/inference/serving-admission-prefix-and-cuda-graph.md) |
 
 ## 2. 二分排查步骤
 
 ### Step 1：把端到端延迟拆开
 把一次请求拆成：`上游预处理/网络 + 引擎排队（Queue） + Prefill + Decode + Detokenize/回包`。先确认大头究竟在哪一段，禁止还没拆分就直接改模型量化或并行度。
 
+对 HTTP 服务额外打点 API 接收、入队、Worker 首次调度、首 token、末 token、API 输出队列出入与响应末尾。分别报 API 总墙钟（含 Worker）、Worker 外时间、prefill 与完整 decode。整批吞吐和请求尾延迟分别比较，分位数不相加。
+
 ### Step 2：抓短窗口 Trace（避免全量抓包拖垮）
 GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profiler`，抓稳态下 **10–30 个 Decode step + 至少 1 次 Prefill**：
 - **Timeline 有大片空白（gaps）**：先查 CPU 调度、Tokenizer、Python 锁、CUDA Graph / ACL Graph 未命中、昇腾 AICPU 回退或同步点（`cudaStreamSynchronize` / `.item()`）；若伴随 CPU/NUMA/容器限流，转查 [host-os-triage.md](host-os-triage.md)。
 - **Timeline 很满但算力利用率低、内存带宽高**：典型 Memory-BW-bound，优先减访存量（按芯片原生精度能力选量化、融合 kernel、提升 batch 复用权重）。
 - **Timeline 很满且 Tensor Core / AI Core Cube 利用率高**：典型 Compute-bound，优先减计算量（Prefix Cache、低精度计算、切分并行）。
+
+高并发额外采一次排空、一次混合 prefill/decode，记录 Graph mode、捕获桶与实际 shape。GDN 核持续占比较高时核对 [ReplaySSM](../wiki/inference/gpu-gdn-replayssm-decode.md)；小 batch 微基准收益进入正式同图精度门禁后再保留 launch 改动。
 
 ### Step 3：单变量验证并留档
 每次只改一个配置或策略，复测同一负载并记录 **TTFT / TPOT / 吞吐 / 显存 / 精度** 五项；有效或踩坑后，按 `kb-ingest` 沉淀成 `cases/` 卡片并回写 `wiki/inference/`。

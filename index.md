@@ -28,7 +28,7 @@
 | [Intel Xeon Platinum 8378C 容器 Worker 约束档案](wiki/hardware/cpu-x86-xeon-8378c.md) | CPU | `x86`, `xeon-8378c` | 单 Worker 60 vCPU / 110 GiB 容器实测，物理 NUMA 待测 | `seed` |
 | [Intel Iris Xe QSV 媒体路径](wiki/hardware/intel-iris-xe.md) | GPU | `iris-xe` | 核显单设备，Windows | `seed` |
 | [NVIDIA H100 硬件约束档案](wiki/hardware/nvidia-h100.md) | GPU | `h100` | NVLink 4.0 / PCIe / IB | `seed` |
-| [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB | `seed` |
+| [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB，已补单卡低精度与 KV 实测约束 | `seed` |
 
 ---
 
@@ -45,6 +45,7 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
+- [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟。
 - [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86, intel-f6m173` · vLLM 常驻服务启动期健康检查（热态检查 `10.8→0.03 s`）、分区编码缓存清理、编译缓存同键漂移、`batch_invariant` 权衡与低余量 OOM 退避反例。
 
 ### 数据管线优化（Data Pipeline · L2）
@@ -56,7 +57,8 @@
 ## L3 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝）
 
 ### 推理优化（Inference · L3）
-- [Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化](wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) — `verified` · `chip: 5090` · `sm_120` BF16/FP16-acc16/FP8/MXFP8 算力实测、VLM 激活离群保护、无损 BF16 融合与均衡管线量化无收益边界。
+- [Blackwell 精度路径选择、VLM 量化离群保护与无损 BF16 优化](wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) — `verified` · `chip: 5090, gb300` · `sm_120` BF16/FP16-acc16/FP8/MXFP8 算力实测、VLM 激活离群保护、无损 BF16 融合与均衡管线量化无收益边界；补充 GB300 选择性 NVFP4、E4M3 KV 与精度回滚。
+- [混合 GDN/Attention 推理的 ReplaySSM Decode 与 launch 形状](wiki/inference/gpu-gdn-replayssm-decode.md) — `verified` · `chip: gb300` · 窗口对齐、稳态与排空热点、小 batch launch 精度回滚。
 - [多模型共驻 TensorRT 显存治理、精度护栏与选择性 CUDA Graph](wiki/inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) — `verified` · `chip: 5090` · `USER_MANAGED` 共享工作区削峰（`-3.71 GiB/GPU`）、短/长窗分桶零回退、ViT 浅层 BF16 黑帧护栏、`aux_stream` 双流并发与选择性 CUDA Graph（含 `opt_level=5` + `MAX_B=16` 触发 Myelin `CUDA error 901` 回滚反例）。
 
 ### 数据管线优化（Data Pipeline · L3）

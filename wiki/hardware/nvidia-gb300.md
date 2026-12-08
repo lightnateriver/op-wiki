@@ -8,7 +8,8 @@ interconnect: [nvl72, nvlink, ib]
 status: seed
 updated: 2026-12-08
 tags: [hardware-profile, nvidia, gpu, gb300, blackwell-ultra, grace]
-sources: []
+sources:
+  - cases/2026-12-08-gb300-caption-serving-ablation.md
 ---
 
 # NVIDIA GB300 硬件约束档案
@@ -19,9 +20,13 @@ sources: []
 - Blackwell Ultra 原生支持 **FP4（NVFP4）与 FP8** 高吞吐计算，低精度算子密度远高于 Hopper。
 - 实测量化时需同时关注精度守恒与框架/TRT-LLM/FlashInfer 对 NVFP4 kernel 的版本支持度。
 
+- **实测软件路径（单变量）**：单卡 TP1、Linux ARM64、vLLM 0.31.0 / CUDA 13.0 下，日志确认 MLP E4M3 用 CUTLASS FP8，校准的 gate/up NVFP4 用过 CuTeDSL 与原生 CUTLASS。相同 NVFP4 权重固定 8 层时原生 CUTLASS 较 CuTeDSL 获益，选择边界见 [Blackwell 精度与 VLM 量化](../inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)。
+
 ## 2. 显存容量与带宽特征
 - 超大容量 HBM3e 与超高带宽极大放宽了单卡/机柜级权重与 KV Cache 容量上限，也推高了 Decode 阶段从 Memory-BW-bound 转为 Compute-bound 的 Batch 拐点。
 - **典型 `no-gain` 预警**：原本在 80GB 卡上为了省显存或避开跨机通信而做的折中技巧，在 GB300 上可能不再必要甚至引入额外开销。
+
+- **单卡服务容量实测（单变量）**：共享前缀命中 63.61% 且零抢占时，显存预算 30%→80%，引擎可分配 KV 从约 2.87M→9.00M token，吞吐未提高。零命中且经常抢占时，在另一组对照中 30%→40% 消除了抢占并提高吞吐。两个容量值为该服务在引擎日志中的 KV 配额，物理 HBM 容量与带宽不在此试验中测量。
 
 ## 3. 互联拓扑与多卡扩展墙
 - **核心优势：机柜级超大 NVLink Domain（NVL72）**，突破了传统 8 卡机内通信边界。
@@ -32,10 +37,13 @@ sources: []
   - 必须注意 **ARM64 生态兼容性、64KB vs 4KB 页大小、Grace NUMA 拓扑**（参见 `playbooks/host-os-triage.md`）；
   - GPU 算力极强，单步执行极快，**任何微小的 Python 调度、Tokenizer、数据加载或同步点都会被放大成显著的 GPU 空转（Launch-bound / CPU-bound）**。
 
+- **Graph/Host 启动检查**：权重格式切换后隔离编译缓存，检查产物布局和实际 Graph 模式，再跑正式样本。共享环境按设备核对计算进程与实测区间，同时检查容器内可见性、占用和最后请求完成时间。参见 [Host L0](../../playbooks/host-os-triage.md)。
+
 ## 5. Profiling 工具链与核心指标
 - 主力工具：`nsys`、`ncu`、`nvidia-smi topo -m`。
 - 必看指标：GPU Timeline 空隙（Host 下发是否跟得上）、NVLink All2All 负载均衡度（MoE 热点专家长尾）、FP4/FP8 Tensor Core 实际利用率。
 
 ## 6. 关联实证案例
+- [单卡 GB300 图像描述服务消融](../../cases/2026-12-08-gb300-caption-serving-ablation.md) · [准入、前缀与 Graph](../inference/serving-admission-prefix-and-cuda-graph.md)
 - 精确筛选命令：`python scripts/query_kb.py --chip gb300`
 - 查无收益反例：`python scripts/query_kb.py --chip gb300 --outcome no-gain`

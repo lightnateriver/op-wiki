@@ -9,7 +9,8 @@ bottleneck: [io-bound, cpu-bound, memory-cap, launch-bound, numa-remote, os-sche
 status: seed
 updated: 2026-12-08
 tags: [playbook, triage, data-pipeline, dataloader]
-sources: []
+sources:
+  - cases/2026-12-08-gb300-caption-serving-ablation.md
 ---
 
 # 数据管线饥饿排查决策树
@@ -59,6 +60,10 @@ sources: []
 - 8 卡同时从同一对象存储/目录抢元数据 IOPS；
 - 8 卡各自复制一份全量元数据索引导致宿主机内存被吃光；
 - 跨 NUMA 节点搬运数据或容器 cgroup 静默 CPU 限流（详见 [host-os-triage.md](host-os-triage.md)）。
+
+### HTTP 模型服务的上游供给分流
+
+固定输入、会话复用与请求体准备边界，记录取条目至首 HTTP、服务端第一至最后请求、最后响应至持久化结束，再对照实际在途 decode 数。客户端连接池大量等待时，固定异步 worker 持续领图可隔离供给饥饿；评估时同步看服务端 P95。跨分片滚动与按分片等齐需用同一顺序和整批自然输出复测，单轮快不作为默认策略。见 [HTTP 准入与回包分段](../wiki/inference/serving-admission-prefix-and-cuda-graph.md)。
 
 ## 3. 常见误判清单
 - **把排队、节点部署、对象暂存与业务计算计时混为一谈**：必须冻结媒体顺序和分片，拆分记录预留/端点分配、实际 Worker 就绪、运行时准备、模型预热、对象存储暂存、热处理与写回，同时核对跨机 CPU 配额、运行时指纹与模型加载事件；旧日志若只记完成事件，时间线右端空白可能是仍在运行的长任务（详见 [同片音视频复测](../cases/2026-12-08-rtx5090-av-pipeline-ablation.md) 与 [CPU 质检复盘](../cases/2026-12-08-cpu-video-qc-pipeline-ablation.md)）。

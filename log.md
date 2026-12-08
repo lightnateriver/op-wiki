@@ -2,6 +2,7 @@
 
 > 每次执行 `kb-harvest`、`kb-ingest`、`kb-lint` 或手动重大重构后，在顶部按倒序追加一行记录。
 
+- **2026-12-08** `[harvest]` 归档 [单卡 GB300 图像描述优化](cases/2026-12-08-gb300-caption-serving-ablation.md)，新增 HTTP 调度与 GDN ReplaySSM 两篇技术页。沿用 GB300 硬件卡，合并 Blackwell 量化矩阵，补齐共享/零命中条件、Graph 档位、并发与量化无收益及精度回滚。反哺推理、数据管线、Host 三棵 L0，相对原始档的联合收益仅列在案例。
 - **2026-12-08** `[upgrade]` 结合前 5 轮实战收割与合并经验升级治理与门禁至 `v1.1`：定型「隔离临时 worktree 推 `harvest/*` 分支 → 审阅归并进 `main`」两段式协作流；在 `README.md` 升级新版万能收割 Prompt 并配齐「分支审阅与合入 Prompt」；在 `scripts/check_kb.py` 新增 3 条确定性硬门禁（硬件卡禁用 `model_arch`、根 `index.md` 禁直挂单篇 `cases/`、全库禁止残留 Git 冲突标记）；同步对齐 `AGENTS.md`、`.agents/skills/kb-harvest/SKILL.md` 及 `.agents/rules/` 的增量合并不覆盖、矩阵同芯片去重与显式分母规范。
 - **2026-12-08** `[reconcile]` 合并 `harvest/2026-12-08-cpu-video-qc-pipeline` 并完成 5 处整合：去除 `cpu-x86-xeon-8378c.md` 多余 `model_arch` 与其余硬件卡对齐；打通 `ray-data-scheduling-and-backpressure.md` ↔ `cpu-video-qc-slot-scheduling.md` 双向互链；在 `video-decode-nvdec-hybrid-and-nonref-skip.md` 补齐 `xeon-8378c` 标签、调整矩阵排序并补正文第 6 条 CPU VP9 复用机制；合并 `data-pipeline-triage.md` 两条同类计时口径误判，并向 `host-os-triage.md` 反哺容器账面内存假阳性阻塞与 `tmpfs` 扣减陷阱。
 - **2026-12-08** `[harvest]` 新增 x86 CPU 视频质检多步消融、Xeon Platinum 8378C Worker 档案与 CPU 槽位调度页。反哺 VP9 窗口 CPU 收益及整批边界、AV1 顺序复用和 C++ 特征无收益、子任务全局插队与编码排空、续跑重复下载及部署失败。补充数据管线 L0 分流，未拆测收益留在案例。
