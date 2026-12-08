@@ -1,34 +1,38 @@
 ---
-title: "Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化"
+title: "Blackwell 精度路径选择、VLM 量化离群保护与无损 BF16 优化"
 domain: inference
 granularity: L3
 accelerator: gpu
-chip: 5090
+chip: [5090, gb300]
 interconnect: [single-card, pcie]
 bottleneck: [compute, memory-cap, launch-bound]
 model_arch: [vlm, dense, diffusion]
-hardware: "8x NVIDIA RTX 5090 (32GB GDDR7, sm_120, PCIe)"
-stack: "PyTorch 2.10.0+cu128 / 2.12.0+cu130 + CUDA 12.8 / 13.0 + cuDNN 9.10+ + Triton 3.6–3.7"
-os_env: "Linux x86_64"
+hardware: "8x NVIDIA RTX 5090 (32GB GDDR7, sm_120, PCIe) / 1x NVIDIA GB300 (Grace ARM64, TP1)"
+stack: "PyTorch 2.10.0+cu128 / 2.12.0+cu130 + CUDA 12.8 / 13.0 + cuDNN 9.10+ + Triton 3.6–3.7 (5090) / vLLM 0.31.0 + CUDA 13.0 + FlashInfer/CUTLASS (GB300)"
+os_env: "Linux x86_64 / Linux ARM64 容器"
 status: verified
 updated: 2026-12-08
-tags: [blackwell, sm_120, 5090, bf16, fp16, fp8, mxfp8, nvfp4, vlm, outliers, torch-compile]
+tags: [blackwell, sm_120, 5090, gb300, diffusion, bf16, fp16, fp8, mxfp8, nvfp4, vlm, outliers, torch-compile]
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
+  - cases/2026-12-08-gb300-caption-serving-ablation.md
 ---
 
-# Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化
+# Blackwell 精度路径选择、VLM 量化离群保护与无损 BF16 优化
 
 ## 一句话结论
 > 在 RTX 5090（Blackwell `sm_120`）上，线性层原生算力呈阶梯分化：**BF16 / 默认 FP16（`221 TFLOPS`）→ 开启 `CUBLAS_COMPUTE_16F` 的 FP16（`301–304 TFLOPS`, `1.36×`）→ Inductor 融合 RowWise FP8（`428 TFLOPS`, `1.93×`）→ Triton 原生 `BlockWise1x32` MXFP8（`584 TFLOPS`, `2.64×`）**；但在多引擎均衡的异构视频管线中，做好无损 BF16 优化后，8-bit/FP16 端到端收益可骤降至 **`< 2%`**，此时保留纯 BF16 可兼得近满吞吐与 `4.5×` 更低精度误差。
+
+GB300 的混合 GDN/Attention 图像描述服务实测保留校准后的少量 NVFP4 gate/up 和特定并发下的 E4M3 KV。量化范围、后端和有效输出长度决定端到端性价比。
 
 ## 适用前提（When to use）
 - **主导瓶颈**：模型前向确为端到端关键路径上的 **`Compute-bound`**（SM Tensor Active 长期打满，且无上游数据饥饿、无同步/拷贝阻塞）。
 - **模型与负载特征**：2B 级多模态视频编码器（ViT + 28 层 Transformer LLM）或同类大矩阵 GEMM 密集的视觉/语言前向推理。
 - **生效前置条件**：Blackwell `sm_120` + PyTorch `2.10+cu128` + Triton `3.6+`（需支持 `tl.dot_scaled` 与 `E8M0` `SWIZZLE_32_4_4`）。
+- **GB300 对应前置条件**：9B 级图像描述，单卡 TP1，vLLM 0.31.0 ARM64 / CUDA 13.0。语言 MLP/Attention KV、GDN 循环状态和视觉塔分别核对生效算子与精度。
 
 ## 多硬件与平台适配矩阵（Hardware Matrix）
 
@@ -36,7 +40,7 @@ sources:
 | :--- | :--- | :--- | :--- | :--- |
 | NVIDIA RTX 5090 (`5090`, `sm_120`) | 无损 BF16 融合 + `whole_compile`；需要低精度时用 `allow_fp16_accumulation=True` 或 `BlockWise1x32` MXFP8 | `verified` | 单 GEMM：FP16-acc16 `1.36×`，RowWise FP8 `1.93×`，MXFP8 `2.64×`；均衡管线 E2E 仅 `+0.18%` / `+1.88%` | `BlockWise1x128` 报 `NotImplementedError`（SM90 专属）；`allow_bf16_reduced_precision_reduction` 无加速；默认 FP16 无加速；扩散同精度GEMM/打包及attention原型无稳定整步收益，见下方新增场景分界 |
 | NVIDIA H100 (`h100`, `sm_90`) | `BlockWise1x128` / `RowWise` FP8；FP16/BF16 Tensor Core 同速 | `hypothesis` | SM90 原生支持 `BlockWise1x128` FP8 | 不支持 Blackwell 原生 `BlockWise1x32` MXFP8（`E8M0`）硬件指令 |
-| NVIDIA GB300 (`gb300`, `sm_100`) | 数据中心 Blackwell MXFP8 / NVFP4 | `hypothesis` | 预计原生支持 MXFP8/NVFP4，且数据中心卡 BF16/FP16 算力比与消费卡不同 | 切勿套用消费卡 `5090` 的 FP16-acc16 相对倍率 |
+| [NVIDIA GB300](../hardware/nvidia-gb300.md) (`gb300`, Blackwell Ultra) | CUTLASS MLP FP8、校准局部 NVFP4；FlashInfer E4M3 KV | `verified`（列明的局部路径）；MXFP8、BF16/FP16 算力比仍待实测 | 单卡 9B 图像描述，8 层校准 NVFP4 较同卡前/后置 MLP FP8 对照 +9.09% / +16.47%；E4M3 KV 在 C700 抢占场景才复现收益 | 保护未通过盲评的量化层；保留 5090 的 FP16-acc16 倍率只适用于原场景 |
 | Ascend NPU (`910b / 910c / 950`) | CANN 权重/激活量化（W8A8 / W4A8 等） | `hypothesis` | 算子路径与精度枚举完全不同 | 禁止迁移 CUDA/Triton MXFP8 结论 |
 
 ## 核心优化机制（单变量与 Profiler 实证）
@@ -52,21 +56,29 @@ sources:
 3. **多进程共卡 `per_process_memory_fraction` 防 Allocator 重试风暴（`Profiler实证`）**：
    - 在多进程共享 32 GB 显存时，若单进程 `torch.cuda.set_per_process_memory_fraction` 过紧（如 `0.195`），即便整卡 `gpu_free > 21 GiB`，也会触发 `CUDACachingAllocator` 频繁 `retries`（单 batch `5–26 s` 尖刺，占 ViT 总耗时 `71.4%`）；调至 `0.225–0.235` 后 retries 归零、ViT 耗时直降 **`-61.8%`**。
 
+## 场景分界（5090 均衡视频管线与 GB300 高并发图像描述）
+
+- **5090 / 2B VLM**：沿用上列激活离群保护、无损 BF16 和多引擎重叠约束。该视频管线的孤立 GEMM 与 E2E 结果只在对应计时边界比较。
+- **GB300 / 9B VLM（单变量）**：固定服务栈，把选定的 8 层 gate/up 从 MLP FP8 切到校准 NVFP4，保留其余权重、KV 和状态精度。1,235.77 张/分钟，相对同卡前置 1,132.81 / 后置 1,061.03（各两轮）为 +9.09% / +16.47%；同池 200 图较冻结 BF16 −0.090，刚过 −0.100 门槛。使用与正式集不重合的校准图，验实际 kernel 和 packed layout。
+- **GB300 后端（单变量）**：同一组 8 层 NVFP4 权重下，原生 CUTLASS 1,230.81，相对同卡 CuTeDSL 四轮均值 1,122.73 为 +9.63%，同池较 BF16 +0.060。FlashInfer CUTLASS 两轮波动大、较 BF16 −0.120，回滚。切换权重精度/布局使用独立编译缓存，避免加载旧 AOT 图形状后报错。
+- **GB300 KV 容量（单变量）**：FlashInfer C700 反向复测两轮的 BF16 KV 对照 1,063.50 张/分钟，E4M3 为 1,185.74（相对该 BF16 KV +11.49%）；两轮原 KV 抢占 137/154 次→0，盲评较冻结 BF16 −0.085。C600 的 BF16 KV 对照 1,069.3，E4M3 为 1,063.7 且同池 −0.185。KV 复测按相同后端、并发、命中条件与有效输出长度比较。
+
 ## 何时别用与无收益场景（When NOT to use / No-Gain）
 
 ### 无明显收益场景（No-Gain）
 - **均衡多阶段异构管线或 NVDEC 受限负载中对 VLM 做 8-bit / FP16 量化**：单变量全量 A/B（53,373 条真实切片）证实，尽管 MXFP8 孤立 GEMM 快 `2.64×`、FP16-acc16 快 `1.36×`，但当管线四引擎（SM/NVDEC/NVENC/CPU）均衡重叠后，端到端 Warm 仅从 `929.33 s`（纯 BF16）微降至 `927.69 s`（FP16-acc16，**`+0.18%`**）与 `912.14 s`（MXFP8，**`+1.88%`**），而 MXFP8 使余弦误差放大 **`4.5×`**（`0.9969` vs `0.9993`）；在 2K–4K（`NVDEC=95.8%`）负载下更几乎无收益。关联实证：[VLM 量化均衡管线无收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md)。
 - **RTX 5090 开启 `allow_bf16_reduced_precision_reduction=True`**：实测 `221.3` vs `221.6 TFLOPS`（`±0.1%` 噪声内），消费级 Blackwell 无双倍速 BF16 累加路径。
 - **RTX 5090 仅切 `torch.float16` 而不开 `allow_fp16_accumulation=True`**：实测 `1.772 ms`（`220.9 TFLOPS`）与 BF16 `1.769 ms`（`221.3 TFLOPS`）完全同速。
+- **GB300 扩大量化范围（单变量）**：只扩 Attention 投影 FP8 的两轮相对各自 MLP-only FP8 对照一升一降；视觉塔 FP8 在同组对照下吞吐下降。C600 E4M3 和 NVFP4 KV 均无稳定吞吐且质量不达门槛。详见 [逐项消融](../../cases/2026-12-08-gb300-caption-serving-ablation.md)。
 
 ### 负优化与副作用（Regression / Pitfalls）
 - **朴素 PTQ `NVFP4` 量化 2B VLM**：推理提速 `1.61×`，但受 `18,432` 级激活离群值冲击，全量余弦暴跌至 **`0.8895–0.9019`**，彻底不可用。
 - **在 `sm_120` 上调用 PyTorch 2.10 `BlockWise1x128` FP8**：直接抛出 `NotImplementedError`（SM90 专属）。
 - **FP16 累加与纯 FP16 TRT 极端帧溢出风险**：开启 `allow_fp16_accumulation=True` 前必须全量抽检真实数据的残差激活峰值（本例 2B VLM 实测峰值 `14,912`，距 FP16 上限 `65,504` 仍有 `4.4×` 余量故 `0` 溢出）；在视觉 ViT（如 V-JEPA2）编译纯 FP16 TensorRT 引擎时，实测全黑（全 `0`）或过曝（`255`）帧会直接引发浅层 `NaN/Inf` 溢出，必须将敏感浅层（如 Block 0/1）锁为 BF16 护栏（详见 [多模型 TRT 显存与选择性 CUDA Graph](gpu-tensorrt-multi-model-vram-and-cuda-graph.md)）。
+- **GB300 质量回滚（单变量）**：GDN 输入/输出投影 FP8 的同池盲评相对冻结 BF16 分别为 −0.150/−0.205；Replay 阶段单改 LM head FP8 时，相对当轮原 head 的 1,239.51→1,160.41 张/分钟，冻结 BF16 盲评 Δ−0.145。C700 NVFP4 KV 过吞吐但盲评 Δ−0.145。INT8/INT4 KV 在 Triton 上相对该后端 BF16 KV 的 1,016.0 张/分钟分别 −26.10%/−29.07%。该版本强制语言 FlashAttention 的 FP8 KV 在 head dim 256 未完成，保留基线后端。
 
-
-### 扩散模型的同精度候选：与上文 VLM 管线分开
-- **场景分界**：上文 2B 级 VLM / 均衡媒体管线保持全部结论；多模态扩散场景为 8×5090、PyTorch 2.12 / CUDA 13、SP8 五图推理。主 GEMM 实际 `fast_accum=False` 且 A/B 各有独立 FP32 scale，不能拿硬编码 `fast_accum=True` 或合并 scale 的库封装冒充等配置。
+### 5090 扩散模型的同精度候选：与 VLM / GB300 管线分开
+- **场景分界**：上文 5090 2B VLM 均衡管线与 GB300 9B 图像描述保持各自结论；多模态扩散场景为 8×5090、PyTorch 2.12 / CUDA 13、SP8 五图推理。主 GEMM 实际 `fast_accum=False` 且 A/B 各有独立 FP32 scale，不能拿硬编码 `fast_accum=True` 或合并 scale 的库封装冒充等配置。
 - **No-Gain / 单变量**：同精度 cuBLASLt 的 FFN down 组件 `3.903 → 3.387 ms`，但完整 DiT `5850.175 → 5805.991 ms`（相对原 `5850.175 ms` 仅降 `0.755%`）；另一 shape 也不足 `1%`，未证明稳定整网收益。SwiGLU/FP8 打包与消除补齐复制亦为局部变快、整步收益不足；保持权重量化、BF16 舍入、全局 scale 和有效 FP8 字节再测试，详见 [四桶 N01–N04](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
 - **Failed/Reverted / 单变量系列与 Profiler 实证**：CTA/寄存器封顶、TMA、warp 分工、exp 近似、分母低精度、FP32x2、shared spilling、L2 政策等候选覆盖数值失败、实际更慢或未执行；“spill 归零”“指令更少”“编译通过”都不足以采纳。各项实测与已知/未知根因在 [四桶 F07–F16](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，统一诊断见 [容量与测量](diffusion-capacity-and-measurement.md)。
 - Sage3 / 稀疏 / FP4 改变 attention 精度配方，质量门禁已排除；不得作为保持原 dense Sage 精度的优化。上述扩散结论不改变上文其他任务的 NVFP4 / MXFP8 适用边界。
@@ -79,10 +91,11 @@ sources:
 ## 验证方式与观测指标（How to verify）
 - **必看指标**：孤立 GEMM `TFLOPS` + 端到端吞吐增量 + 全量真实样本余弦分布（`mean / p05 / p01 / min`）+ `num_alloc_retries` + 峰值物理显存。
 - **Profiler 证据**：`torch.compile` 统计 `eager_calls == 0` 且无重编译；`nsys` 中 H2D `cudaMemcpyAsync` 与计算 kernel 完全重叠，不再出现数百毫秒的宿主 `pin_memory` 空隙。
+- **生成质量**：核对输出 token/s、每图输出长度和 200 张同池盲评。单一图片吞吐指标可能受更短输出推动。
 
 ## 实证案例与关联条目
-- 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
+- 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md) · [NVIDIA GB300 硬件约束档案](../hardware/nvidia-gb300.md)
 - L0 排查树：[推理延迟与吞吐排查决策树](../../playbooks/inference-triage.md)
-- 关联技术页：[扩散容量与测量](diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](diffusion-packed-communication-and-sharded-output.md)
-- 正向实证：[8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
+- 关联技术页：[混合 GDN/Attention 的 ReplaySSM Decode](gpu-gdn-replayssm-decode.md) · [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](serving-admission-prefix-and-cuda-graph.md) · [扩散容量与测量](diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](diffusion-packed-communication-and-sharded-output.md)
+- 实证案例：[单卡 GB300 图像描述服务消融](../../cases/2026-12-08-gb300-caption-serving-ablation.md) · [8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
 - 无收益反例：[8×RTX 5090 均衡多阶段管线中 VLM 8-bit/FP16 量化无显著端到端收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md)
