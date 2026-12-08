@@ -24,7 +24,7 @@
 | [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE | `seed` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
-| [Linux x86_64 通用 Host CPU](wiki/hardware/cpu-x86-generic.md) | CPU | `x86` | 单卡 Host，SKU 和 NUMA 待测 | `seed` |
+| [Linux x86_64 通用 Host CPU](wiki/hardware/cpu-x86-generic.md) | CPU | `x86` | 单卡 / PCIe / NUMA（SKU 与 NUMA 拓扑按机核对） | `seed` |
 | [Intel Iris Xe QSV 媒体路径](wiki/hardware/intel-iris-xe.md) | GPU | `iris-xe` | 核显单设备，Windows | `seed` |
 | [NVIDIA H100 硬件约束档案](wiki/hardware/nvidia-h100.md) | GPU | `h100` | NVLink 4.0 / PCIe / IB | `seed` |
 | [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB | `seed` |
@@ -59,7 +59,7 @@
 
 ### 数据管线优化（Data Pipeline · L3）
 - [混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA](wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) — `verified` · `chip: 5090, x86` · 5090 NVDEC `K=8` 拐点、CUVID 异步 4 槽 unmap 环（CPU `-45.9%`）与 `40` 槽 LRU 上下文池、纯 PyAV 头探针（消 `2,505` 次 `ffprobe` fork）、`TRAIL_N` 比特精确跳帧与多槽 Pinned Ring + `cudaEvent` 围栏。
-- [视频重编码的编码器、码控与 x264 档位选择](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86, iris-xe` · 配对实际码率、冻结像素与色彩、x264 CRF 扫描及尾部风险。跨平台和路由收益需独立复测。
+- [视频重编码的编码器、码控、软硬编边界与 x264 档位选择](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86, iris-xe` · CPU 软编 H.264 vs GPU NVENC 场景分界（8×5090 默认整机 8 路 / 解锁 24 路）、严守分母与归因的 x264 CRF 扫描（`veryfast/CRF20` `-23.7%`）、隐式色彩范围转换回滚与 QSV 跨平台反例。
 
 ---
 

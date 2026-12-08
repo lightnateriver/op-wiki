@@ -64,8 +64,7 @@ sources: []
 - **忽略 Python 对象跨 fork 的写时复制（CoW）**：Python 引用计数每次读取都会修改对象头，触发页面复制导致每个 worker 独享一份内存；大索引应存成 `numpy` / `pyarrow` / `mmap` 只读缓冲区。
 - **只看平均 `data_time` 不看 P99**：分布式训练受木桶效应支配，只要 1 张卡偶发慢 IO（straggler），所有卡都会在 AllReduce 处空等。
 - **凭单卡孤立测速就把全链路视频预处理全切到 GPU NVDEC**：单卡空闲时 NVDEC 虽比 CPU 软解快数倍，但若同卡还有其他阶段高并发占满 NVDEC 槽位，会触发 >90% 准入超时回退并拖垮全链路（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)）。
-- **用 `sws_bicubic` 融合缩放替代高精度缩放不做暗场抽检**：部分码流（如暗场 BT.709）会产生色阶偏移导致下游视觉模型出现严重余弦离群，换缩放后端务必抽检全量 `p01/min` 精度。
+- **视频链路放任隐式色彩转换或换缩放后端不做暗场/评分复核**：`sws_bicubic` 在暗场 BT.709 帧产生色阶偏移会令 VLM 余弦暴跌至 `0.8057`，FFmpeg 滤镜链隐式色彩范围转换更会直接反转软硬编 PSNR 排序；所有视频编解码/缩放对比前必须固定参考帧、原生 PTS、色彩标签并禁用自动范围转换（详见 [视频解码与 DMA](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) 与 [视频重编码与码控选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md)）。
 - **上游解码喂料仍饥饿时盲目先优化下游 GPU 算子**：在 15,763 条 8×5090 实测中，先做 GPU 侧局部加速而未打通异步 CUVID 与 40 槽解码池时，端到端收益为 `0%`（甚至 SM 跌至 `80.5%`）；必须先看 `input_wait` 确认喂料不饿再压榨算子。
 - **异步多槽 Pinned DMA 环不配 `cudaEvent` 围栏或槽数小于并发子批数**：高并发下不会报错但会静默覆写前一批读出缓冲（实测 `0.6%` 样本分数串片），务必确保 `ring_slots >= max_inflight × sub_slots` 并加逐槽事件围栏。
-- **用固定 CRF 的慢 preset 推断压缩率**。x264 固定 CRF 18 下，fast/medium 吞吐明显下降且体积增加 4.4%–5.0%。用实际视频包码率或同 VMAF 的配对结果定档。
-- **拿不同机器、负载或自动转换过的参考作编解码对照**。先固定同机基线、原生 PTS、参考帧及色彩语义。混合分辨率与少量 4K 样本的速度轨迹均需在同轮重验。[编解码与码控指南](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md)
+- **用固定 CRF 的慢 preset 推断压缩率，或忽略消费卡 NVENC 整机并发上限**：x264 固定 `CRF 18` 下 `fast`/`medium` 反慢 `1.9×–2.4×` 且体积增加 `+4.4%–5.0%`；8×RTX 5090 默认消费卡驱动整机仅限 8 路 NVENC（开满 24 路需特定解锁），切硬编或不同轮次软硬对照必须按同轮同负载与实际视频包码率复核（详见 [视频重编码与码控选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md)）。

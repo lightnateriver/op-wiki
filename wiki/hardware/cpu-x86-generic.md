@@ -4,16 +4,17 @@ domain: hardware
 granularity: hardware
 accelerator: cpu
 chip: x86
-interconnect: [single-card, pcie]
-model_arch: data-only
-hardware: "Linux x86_64 Host；本案例可见 264 个逻辑 CPU，实际 SKU 未确认"
-stack: "FFmpeg 7.0.2 static / libx264 / libx265"
-os_env: "Linux x86_64；CPU 型号、内核、页大小、NUMA 和限额未归档"
+interconnect: [single-card, pcie, numa]
+hardware: "Linux x86_64 Host；实测集群常见 252–264 逻辑 CPU，具体物理 SKU 未确认"
+stack: "FFmpeg 7.0.2 static / libx264 / libx265 / Ray Data / PyTorch"
+os_env: "Linux x86_64；CPU 型号、具体内核、页大小、NUMA 拓扑与 cgroup 限额需按机核对"
 status: seed
 updated: 2026-12-08
-tags: [hardware-profile, cpu, x86, video-encode]
+tags: [hardware-profile, cpu, x86, video-encode, data-pipeline]
 sources:
   - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
+  - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
+  - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
 ---
 
 # Linux x86_64 通用 Host CPU 约束档案

@@ -5,7 +5,6 @@ granularity: hardware
 accelerator: gpu
 chip: iris-xe
 interconnect: single-card
-model_arch: data-only
 hardware: "Intel Iris Xe 核显，Windows x86_64 Host"
 stack: "FFmpeg QSV；实验的 FFmpeg、媒体运行时和驱动版本未归档"
 os_env: "Windows x86_64；实验 OS 构建号未归档"
