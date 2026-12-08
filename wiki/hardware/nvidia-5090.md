@@ -9,6 +9,7 @@ status: verified
 updated: 2026-12-08
 tags: [hardware-profile, nvidia, gpu, 5090, blackwell, sm_120, nvdec, nvenc]
 sources:
+  - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
@@ -69,3 +70,8 @@ sources:
 - 无收益与选型边界案例：[均衡管线 VLM 量化无收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md) · [H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
 - 关联技术页：[Blackwell 精度与 VLM 量化权衡](../inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) · [多模型 TRT 显存与选择性 CUDA Graph](../inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) · [混合视频解码与非阻塞 NVENC DMA](../data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) · [视频重编码格式与 x264 帕累托选型](../data-pipeline/video-encode-codec-and-x264-pareto.md) · [Ray Data 调度与背压治理](../data-pipeline/ray-data-scheduling-and-backpressure.md)
 - 检索命令：`python scripts/query_kb.py --chip 5090` / `python scripts/query_kb.py --chip 5090 --outcome no-gain`
+
+## 7. 多卡扩散负载的新增场景分界（2026-12-08收割）
+- **条件A：单卡可容纳、DP吞吐优先**仍沿用第4节；**条件B：多模态扩散单请求容量/时延**的8卡原生SP已有指定实测，不能由“PCIe优先DP”推断SP无效。新增通信路径见[packed通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)，未证明所有TP/CP组合有效。
+- SP只降低实际被切分阶段的容量：极端纵图视觉位置插值在SP之前申请约10.12GiB，干净首请求也会OOM；32GB预算必须包含临时张量、通信、decoder与Host暂存的重叠峰值。见[容量与测量](../inference/diffusion-capacity-and-measurement.md)。
+- 不新增推测TFLOPS/带宽/Host型号。本轮CUDA13/PyTorch2.12扩散证据与本卡已有CUDA12.8/PyTorch2.10视觉管线证据独立保存，不把版本差异抹平。全量来源见[总案例](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。

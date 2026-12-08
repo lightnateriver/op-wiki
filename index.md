@@ -45,6 +45,8 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
+- [扩散链路的容量边界、条件缓存与测量归因](wiki/inference/diffusion-capacity-and-measurement.md) — `verified`限指定单变量/Profiler证据 · `chip: 5090, 910b` · SP前OOM、FP16存储、组件/整网分母、真实累加策略和请求排空；联合配方只留L4。
+
 - [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86, intel-f6m173` · vLLM 常驻服务启动期健康检查（热态检查 `10.8→0.03 s`）、分区编码缓存清理、编译缓存同键漂移、`batch_invariant` 权衡与低余量 OOM 退避反例。
 
 ### 数据管线优化（Data Pipeline · L2）
@@ -56,6 +58,8 @@
 ## L3 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝）
 
 ### 推理优化（Inference · L3）
+- [扩散模型packed通信对齐与分片输出](wiki/inference/diffusion-packed-communication-and-sharded-output.md) — `verified`限5090指定范围；910B迁移为`hypothesis` · 字节对齐同机A/B、局部预测后聚合、CTA/FP8小块归约无收益边界。
+
 - [Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化](wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) — `verified` · `chip: 5090` · `sm_120` BF16/FP16-acc16/FP8/MXFP8 算力实测、VLM 激活离群保护、无损 BF16 融合与均衡管线量化无收益边界。
 - [多模型共驻 TensorRT 显存治理、精度护栏与选择性 CUDA Graph](wiki/inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) — `verified` · `chip: 5090` · `USER_MANAGED` 共享工作区削峰（`-3.71 GiB/GPU`）、短/长窗分桶零回退、ViT 浅层 BF16 黑帧护栏、`aux_stream` 双流并发与选择性 CUDA Graph（含 `opt_level=5` + `MAX_B=16` 触发 Myelin `CUDA error 901` 回滚反例）。
 

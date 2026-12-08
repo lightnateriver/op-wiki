@@ -6,7 +6,7 @@ accelerator: gpu
 chip: 5090
 interconnect: [single-card, pcie]
 bottleneck: [compute, memory-cap, launch-bound]
-model_arch: [vlm, dense]
+model_arch: [vlm, dense, diffusion]
 hardware: "8x NVIDIA RTX 5090 (32GB GDDR7, sm_120, PCIe)"
 stack: "PyTorch 2.10.0+cu128 + CUDA 12.8 + cuDNN 9.10.2 + Triton 3.6"
 os_env: "Linux x86_64"
@@ -14,6 +14,7 @@ status: verified
 updated: 2026-12-08
 tags: [blackwell, sm_120, 5090, bf16, fp16, fp8, mxfp8, nvfp4, vlm, outliers, torch-compile]
 sources:
+  - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
@@ -33,7 +34,7 @@ sources:
 
 | 平台 / 芯片 | 对应实现或关键开关 | 实证状态 | 典型收益与拐点 | 平台特有坑点 / 无收益边界 |
 | :--- | :--- | :--- | :--- | :--- |
-| NVIDIA RTX 5090 (`5090`, `sm_120`) | 无损 BF16 融合 + `whole_compile`；需要低精度时用 `allow_fp16_accumulation=True` 或 `BlockWise1x32` MXFP8 | `verified` | 单 GEMM：FP16-acc16 `1.36×`，RowWise FP8 `1.93×`，MXFP8 `2.64×`；均衡管线 E2E 仅 `+0.18%` / `+1.88%` | `BlockWise1x128` 报 `NotImplementedError`（SM90 专属）；`allow_bf16_reduced_precision_reduction` 无加速；默认 FP16 无加速 |
+| NVIDIA RTX 5090 (`5090`, `sm_120`) | 无损 BF16 融合 + `whole_compile`；需要低精度时用 `allow_fp16_accumulation=True` 或 `BlockWise1x32` MXFP8 | `verified` | 单 GEMM：FP16-acc16 `1.36×`，RowWise FP8 `1.93×`，MXFP8 `2.64×`；均衡管线 E2E 仅 `+0.18%` / `+1.88%` | `BlockWise1x128` 报 `NotImplementedError`（SM90 专属）；`allow_bf16_reduced_precision_reduction` 无加速；默认 FP16 无加速；扩散同精度GEMM/打包及attention原型无稳定整步收益，见下方新增场景分界 |
 | NVIDIA H100 (`h100`, `sm_90`) | `BlockWise1x128` / `RowWise` FP8；FP16/BF16 Tensor Core 同速 | `hypothesis` | SM90 原生支持 `BlockWise1x128` FP8 | 不支持 Blackwell 原生 `BlockWise1x32` MXFP8（`E8M0`）硬件指令 |
 | NVIDIA GB300 (`gb300`, `sm_100`) | 数据中心 Blackwell MXFP8 / NVFP4 | `hypothesis` | 预计原生支持 MXFP8/NVFP4，且数据中心卡 BF16/FP16 算力比与消费卡不同 | 切勿套用消费卡 `5090` 的 FP16-acc16 相对倍率 |
 | Ascend NPU (`910b / 910c / 950`) | CANN 权重/激活量化（W8A8 / W4A8 等） | `hypothesis` | 算子路径与精度枚举完全不同 | 禁止迁移 CUDA/Triton MXFP8 结论 |
@@ -62,6 +63,13 @@ sources:
 - **朴素 PTQ `NVFP4` 量化 2B VLM**：推理提速 `1.61×`，但受 `18,432` 级激活离群值冲击，全量余弦暴跌至 **`0.8895–0.9019`**，彻底不可用。
 - **在 `sm_120` 上调用 PyTorch 2.10 `BlockWise1x128` FP8**：直接抛出 `NotImplementedError`（SM90 专属）。
 - **FP16 累加与纯 FP16 TRT 极端帧溢出风险**：开启 `allow_fp16_accumulation=True` 前必须全量抽检真实数据的残差激活峰值（本例 2B VLM 实测峰值 `14,912`，距 FP16 上限 `65,504` 仍有 `4.4×` 余量故 `0` 溢出）；在视觉 ViT（如 V-JEPA2）编译纯 FP16 TensorRT 引擎时，实测全黑（全 `0`）或过曝（`255`）帧会直接引发浅层 `NaN/Inf` 溢出，必须将敏感浅层（如 Block 0/1）锁为 BF16 护栏（详见 [多模型 TRT 显存与选择性 CUDA Graph](gpu-tensorrt-multi-model-vram-and-cuda-graph.md)）。
+
+
+### 扩散模型的同精度候选：与上文VLM管线分开（2026-12-08）
+- **场景分界**：上文2B级VLM/均衡媒体管线保持全部结论；本轮是8×5090、PyTorch2.12/CUDA13、SP8五图扩散推理。主GEMM实际`fast_accum=False`且A/B各有独立FP32 scale，不能拿硬编码`fast_accum=True`或合并scale的库封装冒充等配置。
+- **No-Gain / 单变量**：同精度cuBLASLt的FFN down组件3.903→3.387ms，但完整DiT5850.175→5805.991ms（相对原5850.175ms仅降0.755%）；另一shape也不足1%，未证明稳定整网收益。SwiGLU/FP8打包与消除补齐复制亦为局部变快、整步收益不足；保持权重量化、BF16舍入、全局scale和有效FP8字节再测试，详见[四桶N01–N04](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
+- **Failed/Reverted / 单变量系列与Profiler实证**：CTA/寄存器封顶、TMA、warp分工、exp近似、分母低精度、FP32x2、shared spilling、L2政策等候选覆盖数值失败、实际更慢或未执行；“spill归零”“指令更少”“编译通过”都不足以采纳。各项实测与已知/未知根因在[四桶F07–F16](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，统一诊断见[容量与测量](diffusion-capacity-and-measurement.md)。
+- Sage3/稀疏/FP4改变attention精度配方，用户已排除；不得作为保持原dense Sage精度的优化。本轮不改变上文其他任务的NVFP4/MXFP8适用边界。
 
 ## 关键配置与落地要点
 - 先跑逐层激活 `max_abs` 统计与单变量 BF16 vs 低精度端到端 A/B，再决定是否引入量化。

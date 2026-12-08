@@ -9,7 +9,8 @@ bottleneck: [compute, memory-bw, launch-bound, comm, memory-cap, cpu-bound, numa
 status: seed
 updated: 2026-12-08
 tags: [playbook, triage, inference, llm-serving]
-sources: []
+sources:
+  - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -57,3 +58,15 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 - **单并发测 TPOT 下结论**：低并发下最容易被 CPU launch 或权重读带宽主导，与高并发稳态瓶颈完全不同。
 - **忽略 Prefix Cache 命中导致的测试失真**：压测重复 Prompt 若未区分冷/热缓存，会把 Prefill 延迟测得虚低。
 - **凭孤立 GEMM 微基准盲上低精度量化**：在多引擎流水重叠的异构管线（如 SM + NVDEC + NVENC + CPU 并跑）中，即便 MXFP8 孤立算力达 BF16 的 `2.64×`，端到端增益也可能 `< 2%` 却把精度误差放大数倍；务必先做同口径端到端单变量 A/B。
+
+## 4. 扩散音视频分支：先判条件、DiT、解码和交付边界
+
+| 症状 | 首查/分支 | 避免误判 |
+|---|---|---|
+| 同秒数T2VA比I2VA慢 | 比较真实packed shape、每peer字节/对齐、FP8调用与padding计数；同机驻留A/B | prompt/条件不同会改变消息几何，不能直接断言少算或attention精度降低；见[通信](../wiki/inference/diffusion-packed-communication-and-sharded-output.md) |
+| 多图首请求OOM，尚未DiT | 找视觉位置插值/参考VAE等SP之前的临时量，记录失败申请及rank | “SP8”“之前都回收缓存”不保证所有阶段可分片；见[容量](../wiki/inference/diffusion-capacity-and-measurement.md) |
+| 组件明显变快而完整DiT未改善 | ABBA核对最慢rank、占比/重叠、实际命中、同精度累加与真实激活 | 选型组件约13%不等于全网13%；同cubin不重复计时，静态资源不当性能 |
+| 预热快/慢差很大 | 分开加载、编译、形状首次触达、完整预热与正式，核对实际step与权重/表指纹 | 第一个shape/JIT不能当稳态；少量正式样本不报p99；8步/20步/50步不能混算 |
+| 条件重叠后卡死/峰值增加 | 查两支权重/工作区同时驻留和跨rank collective次序 | 不以“独立组”保证无死锁；联合重叠收益只留[案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，默认关闭 |
+
+模型build/load/quantize计数与CPU master身份、输出帧数、真实后端kernel必须可观测；技术/逐位/抽帧/人工口型听音独立验收。native-stream组件、离线保存、在线inference、HTTP至轮询完成分别计时，不相加重叠区段、不把跨节点历史提升全归一个开关。外部任务污染后的旧数据保留但不用来认定收益。

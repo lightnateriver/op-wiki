@@ -8,7 +8,8 @@ interconnect: [hccs, roce]
 status: seed
 updated: 2026-12-08
 tags: [hardware-profile, ascend, npu, 910b]
-sources: []
+sources:
+  - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
 ---
 
 # Ascend 910B 硬件约束档案
@@ -38,3 +39,9 @@ sources: []
 ## 6. 关联实证案例
 - 精确筛选命令：`python scripts/query_kb.py --chip 910b`
 - 查无收益反例：`python scripts/query_kb.py --chip 910b --outcome no-gain`
+
+
+## 7. 本轮子型号与证据边界（不新建同芯片卡）
+- 复用本卡`chip: 910b`，整体仍为`seed`，不以局部实测宣称整个系列验证完成。8卡910B3/64GiB的三种VAE后端组件和VC＋融合组合，与8卡910B1/64GiB的共享FP16存储配对分别见[总案例](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)；工作簿的910B2标签无完整运行指纹，不能混算B1/B2/B3速度。
+- 已测TorchNPU2.10.0.post4/CANN9.1环境下主线是INT8线性与BF16接口；CUDA FP8 wire、Sage算子及SM120 CTA/L2经验不能直接迁移。后端组合的联合收益仅保留案例；[容量与测量](../inference/diffusion-capacity-and-measurement.md)整理不依赖CUDA的诊断步骤。
+- driver占用与PyTorch allocated/reserved、进程RSS/PSS各自核对，worker退出后非零驱动基线不自动是泄露；未确认的Host/拓扑/带宽数值不填。
