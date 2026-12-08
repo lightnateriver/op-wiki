@@ -13,6 +13,7 @@ sources:
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
   - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
+  - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
 ---
 
 # NVIDIA RTX 5090 硬件约束档案
@@ -57,10 +58,12 @@ sources:
 - **执行与图捕获**：`torch.compile(fullgraph=True, dynamic=True)` 配合持久化 Inductor/Triton 磁盘缓存可将 8 卡冷启时间减半（如 `~210–354 s → ~115–171 s`）；多进程共卡下严控 CUDA Graph 捕获档位数量以节省 32 GB 显存。
 
 ## 5. Profiling 工具链与核心指标
+- **多模型语音链路的显存余量**。受测八卡工作负载中，重片后的 ASR 卡仅余约 2.3–2.8 GiB，语言识别批次发生 OOM。最慢分区 421.8 秒中有 395 秒为显式退避。前后各采一次显存和 OOM/重试事件，并取最慢分区墙钟。 [音视频实证](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md#瓶颈诊断证据)
 - **主力工具**：`nsys`、`ncu`、`nvidia-smi topo -m`、`nvidia-smi dmon`（同时监控 `SM / DEC / ENC / Mem` 四维）、PyTorch `torch.cuda.memory_stats()`（必盯 `num_alloc_retries`）。
 - **必看指标**：四引擎平衡度（SM / NVDEC / NVENC / Host CPU）、峰值显存余量、卡间负载偏斜度（SM max-min spread）、`num_alloc_retries`、PCIe 通信占比。
 
 ## 6. 关联实证案例与技术页
+- 常驻语音实验及 Host 环境见 [启动检查和批次稳定性](../inference/resident-decoding-and-batch-stability.md) 与 [受测 Intel x86_64 平台](cpu-x86-intel-f6m173.md)。
 - 正向多步消融案例：[8×RTX 5090 视频转码与多模态向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×RTX 5090 六模型纯 FP16/BF16 TRT 视觉质检管线三轮复盘](../../cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md)
 - 无收益与选型边界案例：[均衡管线 VLM 量化无收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md) · [H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
 - 关联技术页：[Blackwell 精度与 VLM 量化权衡](../inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) · [多模型 TRT 显存与选择性 CUDA Graph](../inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) · [混合视频解码与非阻塞 NVENC DMA](../data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) · [视频重编码格式与 x264 帕累托选型](../data-pipeline/video-encode-codec-and-x264-pareto.md) · [Ray Data 调度与背压治理](../data-pipeline/ray-data-scheduling-and-backpressure.md)

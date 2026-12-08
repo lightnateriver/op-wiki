@@ -26,6 +26,7 @@
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
 | [NVIDIA H100 硬件约束档案](wiki/hardware/nvidia-h100.md) | GPU | `h100` | NVLink 4.0 / PCIe / IB | `seed` |
 | [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB | `seed` |
+| [Intel x86_64 Family 6 Model 173 平台档案](wiki/hardware/cpu-x86-intel-f6m173.md) | CPU | `x86`, `intel-f6m173` | NUMA / PCIe，区分可见 CPU 与容器配额 | `seed` |
 
 ---
 
@@ -42,6 +43,7 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
+- [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86` · 检查移至启动，分区编码缓存清理，空缓存重编与批次变化的反例。
 - _（待沉淀：Chunked Prefill / Continuous Batching、KV Cache 管理、CUDA Graph vs ACL Graph、Speculative Decoding 等）_
 
 ### 数据管线优化（Data Pipeline · L2）
@@ -64,6 +66,7 @@
 ## Host CPU、内存、OS 内核与底层原理（`wiki/system/` & `wiki/concepts/`）
 
 ### Host CPU / 内存 / OS 内核 / 工具（`wiki/system/`）
+- [Linux 音视频推理的本地运行时与原生 CPU 准备](wiki/system/os-local-runtime-and-native-preprocessing.md) — `verified` · `chip: 5090, x86` · 同 worker 隔离 PRoot 跟踪开销，记录本地化与并发收紧的无收益边界。
 - _（待沉淀：`cpu-*` NUMA 绑核与线程争抢、`mem-*` jemalloc/THP/64KB 页、`os-*` cgroup/IO/RDMA、`gpu-*`/`npu-*` Profiling 指南）_
 
 ### 底层硬原理（`wiki/concepts/`）
@@ -74,6 +77,7 @@
 ## L4 实证案例与压测卡片（Cases）
 
 - [实证案例总表（`cases/index.md`）](cases/index.md) — 按芯片、模型架构、瓶颈与 `outcome`（含 `no-gain`）检索真实 Benchmark、消融与踩坑复盘。
+- [RTX 5090 质检后音视频管线消融](cases/2026-12-08-rtx5090-av-pipeline-ablation.md) — 音频和画面全链路，含显存退避、本地依赖、解码并发、编译缓存和批次复现反例。
 
 ---
 

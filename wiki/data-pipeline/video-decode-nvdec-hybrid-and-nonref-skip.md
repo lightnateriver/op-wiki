@@ -3,19 +3,20 @@ title: "混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻
 domain: data-pipeline
 granularity: L3
 accelerator: [gpu, cpu]
-chip: [5090, x86]
+chip: [5090, x86, intel-f6m173]
 interconnect: pcie
 bottleneck: [cpu-bound, compute, io-bound]
-model_arch: [vlm, data-only]
-hardware: "8x NVIDIA RTX 5090 (2 NVDEC / 3 NVENC engines per GPU, PCIe) + 256-vCPU Linux x86_64"
+model_arch: [vlm, data-only, audio]
+hardware: "8x NVIDIA RTX 5090 (2 NVDEC / 3 NVENC engines per GPU, PCIe) + Linux x86_64"
 stack: "PyAV 17.1 + PyNvVideoCodec 2.2.3 + CUVID C++ ext + CUDA 12.8 + PIL / OpenCV + FFmpeg"
-os_env: "Linux x86_64, 256 logical CPUs"
+os_env: "Linux x86_64，原媒体引擎实验可见 256 个逻辑 CPU，音视频裁剪实验可见 264 个逻辑 CPU"
 status: verified
 updated: 2026-12-08
 tags: [video-decode, nvdec, cuvid, nvenc, hevc, trail-n, pyav, pinned-memory, dma, hybrid-decode]
 sources:
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
+  - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
 ---
 
 # 混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA
@@ -33,6 +34,9 @@ sources:
 | 平台 / 芯片 | 对应实现或关键开关 | 实证状态 | 典型收益与拐点 | 平台特有坑点 / 无收益边界 |
 | :--- | :--- | :--- | :--- | :--- |
 | NVIDIA RTX 5090 + x86 (`5090 / x86`) | `nvdec_credits=8` + `≤1080p` 混合 CPU 分流；CUVID 同流异步 4 槽 unmap 环 + `40` 槽 LRU 解码池；纯 PyAV 进程内头探针；8/16 槽 pinned ring + `cudaEvent` 围栏；PyAV 2t + `TRAIL_N` 跳帧 | `verified` | 避开 `K=10` 悬崖；异步 CUVID 降解码 CPU **`-45.9%`**、40 槽池降重配 **`-69.4%`**；纯 PyAV 消 `2,505` 次 `ffprobe` fork（CPU `-72.7%`）；6 并发 NVENC DMA `4.3×`；`PyAV 2t` 比特一致 `1.46×`、`TRAIL_N` 0 像素差 | `K>8` 触发争用；`PyNvVideoCodec` 复用 surface 禁多线程预取；`sws_bicubic` 引发暗场色阶偏移；多槽环无 `cudaEvent` 围栏会静默串数；默认驱动 8×5090 整机限 8 路 NVENC（超 8 路/拉满 24 路需特定解锁） |
+| RTX 5090 + Intel x86_64，短视频人脸裁剪 | 单变量，固定每路裁剪解码为一个 FFmpeg/OpenCV 线程 | `verified` | 987 条热态识别和绑定组件，裸机 176.42 → 166.42 秒，托管 270.88 → 196.04 秒。6,592 帧逐像素一致 | 四路短轨迹并发读帧，单路 16 → 1 线程后，原生 0.424 → 0.103 秒，PRoot 0.850 → 0.113 秒 |
+| RTX 5090 + Intel x86_64，短视频输入预处理 | 单变量，保持模型常驻并比较 8、16、32 路 | `verified` | 8 → 16 路使裸机热处理 161.21 → 137.93 秒、托管 185.79 → 161.45 秒，平台内输出逐条一致 | 32 路更快，但裸机 18/987 条输出变化，维持 16 路 |
+| RTX 5090，96 条短视频异步裁剪 | 单变量，编码转入后台 | `verified` | 107.87 → 99.43 秒，窗口的镜头边界及轨迹哈希一致 | 再把下游轮询缩至 250 ms 只到 98.16 秒，缺少重复证明该增量 |
 | 数据中心 NVIDIA GPU (`h100 / l40s / gb300`) | 按物理 NVDEC 引擎数重新探测 `K` 拐点 | `hypothesis` | 物理 NVDEC 数量与驱动会话上限不同于消费卡，拐点需实测 | 切勿直接沿用 `K=8`，需先跑 `K=1..N` 进程级扩展探针 |
 | Ascend NPU (`910b / 910c`) | DVPP 硬件编解码引擎（非 NVDEC/NVENC） | `hypothesis` | 概念可借鉴（硬件解码槽位限流 + 非参考帧预过滤） | 底层 API 与内存对齐约束完全不同，须独立实测 |
 
@@ -55,11 +59,13 @@ sources:
 ## 何时别用与无收益场景（When NOT to use / No-Gain）
 
 ### 无明显收益场景（No-Gain）
+- **裁剪编码已经和跟踪重叠时，继续缩短唇动下游轮询**。96 条在 250 ms 时仅从 99.43 到 98.16 秒。轮询只覆盖尾部等待，重复波动范围缺失。 [短视频分步实测](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md#画面与独立组件复验)
 - **密集全帧采样（无跳帧空间）或全 I 帧 / 低 B 帧码流**：若下游需要解码几乎所有帧，或码流不含可安全丢弃的最高层 `TRAIL_N` 非参考包，非参考帧跳过收益接近 `0`。
 - **宿主机 CPU 已 100% 饱和时的混合 CPU 分流**：当 CPU 核无余量时，开启机会式 CPU 解码只会加剧核争抢，须先限制每卡最大 CPU 溢出路数或保持纯 NVDEC。
 - **CPU 充裕且常规 `≤1080p` 的离线重编码交付**：不必强上 NVENC 硬编或切换 H.265，参见 [视频重编码格式与 x264 帕累托选型](video-encode-codec-and-x264-pareto.md)。
 
 ### 负优化与副作用（Regression / Pitfalls）
+- **仅按速度提高前处理并发**。在八卡、987 条短视频中，16 → 32 路后裸机热处理 137.93 → 132.12 秒，成品媒体哈希一致，最终输出仍有 18 条变化。同一个分区的生成 token 数变化，具体时序触发条件缺失。16 路满足这次平台内一致性，32 路未作为默认。 [并发与一致性对照](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md#画面与独立组件复验)
 - **盲目调高 `nvdec_credits` 至 `K=10`（或 6 路纯 NVDEC Encode）**：实测 `session_nvdec` 暴涨 **`+46–60%`**、`encoder_startup` 暴涨 **`+70–90%`**、并发视觉质检退化 **`+10–21%`**，新增并发的 `~91%` 收益被上下文争用吞噬，且显存多占 `+1.91 GiB`。关联实证：[多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)。
 - **在 NVDEC 已高负载的管线中把 VLM 预处理迁到 GPU NVDEC 并缩减 CPU 池**：单卡孤立测速虽达 `4.69×`，但端到端实测 Warm 暴跌 **`+837.4 s（-40%）`**——因其他阶段占满槽位导致 **`93.9%`（`41,031/43,718`）准入超时回退**、`6.1%` 触发小显存配额 OOM，同时减半的 CPU 池令回退吞吐腰斩。
 - **多线程 NVDEC→NVENC 帧预取**：实测 `0.99×`（受 Python GIL 与驱动锁串行化无增益）且因 `PyNvVideoCodec` 复用底层 CUDA 解码 surface 导致多线程帧内容混叠（`exact=False`）。
@@ -76,6 +82,7 @@ sources:
 - **Profiler 证据**：调整 `nvdec_credits` 后观察单路 `session_nvdec` 时长是否突增；检查非参考帧跳帧回退率（正常应为 `0%`）。
 
 ## 实证案例与关联条目
+- 短轨迹和前处理并发的对照见 [RTX 5090 音视频管线消融](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md) 与 [Intel x86_64 平台档案](../hardware/cpu-x86-intel-f6m173.md)。
 - 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
 - 关联编码选型页：[视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托](video-encode-codec-and-x264-pareto.md)
 - L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)

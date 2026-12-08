@@ -2,6 +2,8 @@
 
 > 每次执行 `kb-harvest`、`kb-ingest`、`kb-lint` 或手动重大重构后，在顶部按倒序追加一行记录。
 
+- **2026-12-08** `[harvest]` 收录 [RTX 5090 质检后音视频离线管线消融](cases/2026-12-08-rtx5090-av-pipeline-ablation.md)。新增 Intel x86_64 Family 6 Model 173 档案、本地运行时与原生 CPU 准备、语音常驻解码两篇技术页。更新视频解码矩阵、RTX 5090 档案与数据管线排查树，反哺本地依赖收益不足、解码并发、缓存重编、显存退避和批次稳定性的边界。
+
 - **2026-12-08** `[reconcile]` 消解第 2 轮收割与存量冲突：拆出独立 L3 文档 `wiki/data-pipeline/video-encode-codec-and-x264-pareto.md` 并明晰 CPU 软编 H.264 vs GPU NVENC 场景分界；在 `wiki/hardware/nvidia-5090.md` 统一 `2 NVDEC / 3 NVENC`、8×5090 默认整机 8 路 NVENC 会话限制（拉满 24 路需特定解锁）与显存口径（`32,607 MiB` 总量 / `31.36 GiB` 净可用）；补充 `aux_stream` 协同归因与 Ray Data 流式/离线互补边界。
 - **2026-12-08** `[harvest]` 沉淀 8×RTX 5090 六模型纯 FP16/BF16 TensorRT 视觉过滤管线三轮提速（`2.80×` / SM `91.5%` / 功耗 `94.5%`）与 H.264/H.265 软硬编及 x264 Preset/CRF 帕累托消融经验：新增 1 篇 `verified` 技术页（`wiki/inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md`）与 2 篇 L4 案例（`2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md`、`2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md`）；增量更新 `nvidia-5090.md`、`ray-data-scheduling-and-backpressure.md`、`video-decode-nvdec-hybrid-and-nonref-skip.md`、`gpu-blackwell-precision-and-vlm-quant-tradeoffs.md` 与 `playbooks/data-pipeline-triage.md`，同步反哺 11 项无收益/失败回滚边界（含 TRT 11.5 `opt_level=5`+`MAX_B=16` Myelin `CUDA error 901`、V-JEPA2 黑帧溢出与 H.265/`fast`/`medium`/NVENC 选型反例）。
 - **2026-12-08** `[harvest]` 沉淀 8×RTX 5090 多阶段视频转码+质检+2B VLM 管线全链路优化经验：将 `wiki/hardware/nvidia-5090.md` 升格为 `verified`（补齐 `sm_120` 精度算力表、NVDEC `K=8` 拐点、NVENC 非阻塞流 DMA 与多进程显存重试特性）；新增 3 篇 `verified` 技术页（`ray-data-scheduling-and-backpressure.md`、`video-decode-nvdec-hybrid-and-nonref-skip.md`、`gpu-blackwell-precision-and-vlm-quant-tradeoffs.md`）与 2 篇 L4 案例（多步消融复盘 + 均衡管线 VLM 量化 `no-gain` 专案）；同步反哺 10 项无收益/回滚边界至技术页与 L0 排查树。
