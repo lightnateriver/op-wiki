@@ -23,6 +23,27 @@ MANAGED_DIRS = ("playbooks", "wiki", "cases")
 EXCLUDED_FILENAMES = {"index.md", "README.md"}
 
 
+def _strip_yaml_comment(val: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(val):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or val[idx - 1].isspace():
+                return val[:idx].strip()
+    return val.strip()
+
+
+def _unquote(val: str) -> str:
+    val = val.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+        return val[1:-1]
+    return val
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -36,15 +57,37 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         return {}, text
 
     meta: dict[str, str] = {}
+    current_list_key: str | None = None
+    list_buffers: dict[str, list[str]] = {}
+
     for raw in lines[1:end_idx]:
-        line = raw.strip()
-        if not line or line.startswith("#") or ":" not in line:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        key, val = line.split(":", 1)
-        val = val.split("#", 1)[0].strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
-            val = val[1:-1]
-        meta[key.strip()] = val
+        if current_list_key is not None and stripped.startswith("-") and (
+            len(stripped) == 1 or stripped[1].isspace()
+        ):
+            item = _unquote(_strip_yaml_comment(stripped[1:]))
+            if item:
+                list_buffers[current_list_key].append(item)
+            continue
+
+        current_list_key = None
+        if ":" not in raw:
+            continue
+        key, val = raw.split(":", 1)
+        key = key.strip()
+        val = _strip_yaml_comment(val)
+        if not val:
+            current_list_key = key
+            list_buffers[key] = []
+            meta[key] = ""
+        else:
+            meta[key] = _unquote(val)
+
+    for key, items in list_buffers.items():
+        if items:
+            meta[key] = "[" + ", ".join(items) + "]"
 
     return meta, "\n".join(lines[end_idx + 1 :])
 
