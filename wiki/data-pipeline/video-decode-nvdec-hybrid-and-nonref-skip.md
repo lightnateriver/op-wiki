@@ -3,19 +3,20 @@ title: "混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻
 domain: data-pipeline
 granularity: L3
 accelerator: [gpu, cpu]
-chip: [5090, x86]
-interconnect: pcie
+chip: [5090, x86, iris-xe]
+interconnect: [single-card, pcie]
 bottleneck: [cpu-bound, compute, io-bound]
 model_arch: [vlm, data-only]
-hardware: "8x NVIDIA RTX 5090 (2 NVDEC / 3 NVENC engines per GPU, PCIe) + 256-vCPU Linux x86_64"
+hardware: "RTX 5090 + Linux x86_64（存量多阶段为 8 卡、256 逻辑 CPU；像素验收为单卡）；另有 Windows x86_64 + Iris Xe 旁证"
 stack: "PyAV 17.1 + PyNvVideoCodec 2.2.3 + CUVID C++ ext + CUDA 12.8 + PIL / OpenCV + FFmpeg"
-os_env: "Linux x86_64, 256 logical CPUs"
+os_env: "Linux x86_64；QSV 旁证为 Windows x86_64，驱动及 OS 构建号未归档"
 status: verified
 updated: 2026-12-08
 tags: [video-decode, nvdec, cuvid, nvenc, hevc, trail-n, pyav, pinned-memory, dma, hybrid-decode]
 sources:
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
+  - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
 ---
 
 # 混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA
@@ -33,6 +34,8 @@ sources:
 | 平台 / 芯片 | 对应实现或关键开关 | 实证状态 | 典型收益与拐点 | 平台特有坑点 / 无收益边界 |
 | :--- | :--- | :--- | :--- | :--- |
 | NVIDIA RTX 5090 + x86 (`5090 / x86`) | `nvdec_credits=8` + `≤1080p` 混合 CPU 分流；CUVID 同流异步 4 槽 unmap 环 + `40` 槽 LRU 解码池；纯 PyAV 进程内头探针；8/16 槽 pinned ring + `cudaEvent` 围栏；PyAV 2t + `TRAIL_N` 跳帧 | `verified` | 避开 `K=10` 悬崖；异步 CUVID 降解码 CPU **`-45.9%`**、40 槽池降重配 **`-69.4%`**；纯 PyAV 消 `2,505` 次 `ffprobe` fork（CPU `-72.7%`）；6 并发 NVENC DMA `4.3×`；`PyAV 2t` 比特一致 `1.46×`、`TRAIL_N` 0 像素差 | `K>8` 触发争用；`PyNvVideoCodec` 复用 surface 禁多线程预取；`sws_bicubic` 引发暗场色阶偏移；多槽环无 `cudaEvent` 围栏会静默串数；默认驱动 8×5090 整机限 8 路 NVENC（超 8 路/拉满 24 路需特定解锁） |
+| RTX 5090 + Linux x86_64 单卡 | NVDEC 和同机 FFmpeg CPU 软解，以帧 PTS 和像素哈希验收 | `verified`（单变量替换路径） | 89/100 源可配对，88,352/88,352 帧一致 | 11 源的软解参考有损坏 NAL，先剔除或修复配对，吞吐另测 |
+| Intel Iris Xe + Windows x86_64 | FFmpeg QSV，对齐相同参考 YUV 和 PTS | `hypothesis`（跨平台替代） | 可用子集 86 源、83,445 帧像素一致 | 有重复 PTS 个例与 High10 选项解析失败。设备和 OS 不同，同机收益待测 |
 | 数据中心 NVIDIA GPU (`h100 / l40s / gb300`) | 按物理 NVDEC 引擎数重新探测 `K` 拐点 | `hypothesis` | 物理 NVDEC 数量与驱动会话上限不同于消费卡，拐点需实测 | 切勿直接沿用 `K=8`，需先跑 `K=1..N` 进程级扩展探针 |
 | Ascend NPU (`910b / 910c`) | DVPP 硬件编解码引擎（非 NVDEC/NVENC） | `hypothesis` | 概念可借鉴（硬件解码槽位限流 + 非参考帧预过滤） | 底层 API 与内存对齐约束完全不同，须独立实测 |
 
@@ -58,6 +61,8 @@ sources:
 - **密集全帧采样（无跳帧空间）或全 I 帧 / 低 B 帧码流**：若下游需要解码几乎所有帧，或码流不含可安全丢弃的最高层 `TRAIL_N` 非参考包，非参考帧跳过收益接近 `0`。
 - **宿主机 CPU 已 100% 饱和时的混合 CPU 分流**：当 CPU 核无余量时，开启机会式 CPU 解码只会加剧核争抢，须先限制每卡最大 CPU 溢出路数或保持纯 NVDEC。
 - **CPU 充裕且常规 `≤1080p` 的离线重编码交付**：不必强上 NVENC 硬编或切换 H.265，参见 [视频重编码格式与 x264 帕累托选型](video-encode-codec-and-x264-pareto.md)。
+- **用跨平台 QSV 替代同机 CPU 软解对照**。设备、OS 和覆盖同时变动。相同帧数的 QSV 抽查仍有重复 PTS，High10 选项在解析阶段失败。保留旁证并在目标设备重新采基线。[编码与解码消融](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
+- **把解码等价当成端到端加速**。89 个同机可配对源只证明该子集的像素和时钟通过。损坏输入与解码后编码吞吐仍需分别测试。
 
 ### 负优化与副作用（Regression / Pitfalls）
 - **盲目调高 `nvdec_credits` 至 `K=10`（或 6 路纯 NVDEC Encode）**：实测 `session_nvdec` 暴涨 **`+46–60%`**、`encoder_startup` 暴涨 **`+70–90%`**、并发视觉质检退化 **`+10–21%`**，新增并发的 `~91%` 收益被上下文争用吞噬，且显存多占 `+1.91 GiB`。关联实证：[多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)。
@@ -72,6 +77,7 @@ sources:
 - `PyAV` 进程内解码显式设置解码线程（如 `2t`）与 OpenCV `cv2.setNumThreads(1)`，避免多 Actor 线程乘数爆炸。
 
 ## 验证方式与观测指标（How to verify）
+- **先验证帧时序与像素**。逐源比较帧数、PTS、重复/缺失记录、像素格式与散列。FFmpeg 日志出现自动色彩范围转换时作废受影响的评分，并分别复核编码入口与评分入口。
 - **必看指标**：`nvidia-smi dmon` 的 `DEC / ENC` 利用率、各阶段 `nvdec_wait` vs `session_nvdec` vs `encoder_startup` 拆分耗时、`ffprobe` fork 次数、解码器 `reconfigure` 次数、解码像素 `max_abs_pixel_diff`、下游模型全量余弦 `p01 / min`。
 - **Profiler 证据**：调整 `nvdec_credits` 后观察单路 `session_nvdec` 时长是否突增；检查非参考帧跳帧回退率（正常应为 `0%`）。
 

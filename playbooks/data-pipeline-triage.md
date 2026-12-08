@@ -67,4 +67,5 @@ sources: []
 - **用 `sws_bicubic` 融合缩放替代高精度缩放不做暗场抽检**：部分码流（如暗场 BT.709）会产生色阶偏移导致下游视觉模型出现严重余弦离群，换缩放后端务必抽检全量 `p01/min` 精度。
 - **上游解码喂料仍饥饿时盲目先优化下游 GPU 算子**：在 15,763 条 8×5090 实测中，先做 GPU 侧局部加速而未打通异步 CUVID 与 40 槽解码池时，端到端收益为 `0%`（甚至 SM 跌至 `80.5%`）；必须先看 `input_wait` 确认喂料不饿再压榨算子。
 - **异步多槽 Pinned DMA 环不配 `cudaEvent` 围栏或槽数小于并发子批数**：高并发下不会报错但会静默覆写前一批读出缓冲（实测 `0.6%` 样本分数串片），务必确保 `ring_slots >= max_inflight × sub_slots` 并加逐槽事件围栏。
-- **训练视频重编码迷信 `x264 fast/medium` 或盲切 H.265 / NVENC**：固定 CRF 18 下 `fast`/`medium` 比 `veryfast` 慢 `1.9–2.4×` 且文件反大 `4–5%`；高保真 0 B 帧口径下 H.265 仅省 `2.3%` 存储却拖慢下游解码 `~20%`；且 8×5090 默认驱动整机限 8 路 NVENC、体积大 `+15.1%`（详见 [视频重编码格式与 x264 帕累托选型](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) 与 [编码消融复盘](../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)）。
+- **用固定 CRF 的慢 preset 推断压缩率**。x264 固定 CRF 18 下，fast/medium 吞吐明显下降且体积增加 4.4%–5.0%。用实际视频包码率或同 VMAF 的配对结果定档。
+- **拿不同机器、负载或自动转换过的参考作编解码对照**。先固定同机基线、原生 PTS、参考帧及色彩语义。混合分辨率与少量 4K 样本的速度轨迹均需在同轮重验。[编解码与码控指南](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md)

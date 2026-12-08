@@ -1,74 +1,70 @@
 ---
-title: "视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托"
+title: "视频重编码的编码器、码控与 x264 档位选择"
 domain: data-pipeline
 granularity: L3
 accelerator: [cpu, gpu]
-chip: [5090, x86]
+chip: [5090, x86, iris-xe]
 interconnect: [single-card, pcie]
 bottleneck: [cpu-bound, io-bound, compute]
-model_arch: [data-only]
-hardware: "1x/8x NVIDIA RTX 5090 (3 NVENC engines/GPU, default host cap 8 sessions across 8 GPUs) + Linux x86_64 CPU"
-stack: "FFmpeg (libx264 / libx265 / h264_nvenc / hevc_nvenc) + VMAF / PSNR / SSIM"
-os_env: "Linux x86_64"
+model_arch: data-only
+hardware: "Linux x86_64 Host + RTX 5090；跨平台旁证为 Windows x86_64 + Intel Iris Xe"
+stack: "FFmpeg 7.0.2 / n8.1.3 系列，libx264/libx265、NVENC、VMAF v0.6.1；QSV 旁证的 FFmpeg 版本未归档"
+os_env: "Linux x86_64；QSV 为 Windows x86_64。具体内核与 NUMA 参数未确认"
 status: verified
 updated: 2026-12-08
 tags: [video-encode, h264, h265, nvenc, libx264, libx265, crf, preset, vmaf, psnr, 5090]
 sources:
   - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
-  - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
 ---
 
-# 视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托
+# 视频重编码的编码器、码控与 x264 档位选择
 
 ## 一句话结论
-> 在训练数据预处理/归档重编码（0 B 帧、~2 s 闭合 GOP、高保真交付、下游高频解码）场景中，**默认坚持 H.264 + CPU 软编 `libx264`**：`veryfast / CRF 20` 可省 **`-23.7%`** 存储且速度持平，`superfast / CRF 22` 可提速 **`1.66×`** 且体积反降 **`-4.8%`**；而 GPU NVENC 仅适合 **4K 60fps 重载（快 `2.5–2.7×`）** 或 **宿主机 CPU 已接近饱和（80–89%）且已解锁多路 NVENC 会话** 的在线/同机流水线卸载。
 
-## 场景分界：何时走 CPU 软编 H.264 vs 何时走 GPU NVENC
+在 Linux x86_64 上处理 8-bit SDR、短 GOP、0 B 帧的离线视频切片时，先固定 preset 扫 CRF，再同时看实际码率、整段画质与单条低分。20 条样本上，veryfast CRF 18→20 省 23.7% 的 MP4 体积，编码 FPS 接近，低分片段需要抽检。[实证案例](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
 
-| 决策维度 | 选 **CPU 软编 H.264（`libx264`）** | 选 **GPU NVENC 硬编** |
-| :--- | :--- | :--- |
-| **典型场景** | 离线重编码与存储归档、CPU 有余量、下游训练/质检高频反复解码 | ① **4K 60fps** 重载编码；② 同机多阶段管线 **Host CPU 已吃满（80–89%）** 需卸载重编码算力 |
-| **存储与体积** | 更省体积（同目标码率比 NVENC 小 **`15.1%`**：`315.4 vs 371.6 MB`） | 实时硬件电路搜索较粗放、VBR 易冲高，体积偏大 **`+15.1%`** |
-| **消费卡并发约束（RTX 5090）** | 无驱动会话上限，随 CPU 核数线性扩展 | 单卡物理虽有 3 个 NVENC，但**默认驱动下 8 卡整机仅能同时开 8 路 NVENC**；若需拉满 24 路物理引擎乃至 6 路/卡高并发，须采用特定方式解锁会话限制（并配合 [8 槽 Pinned Ring](video-decode-nvdec-hybrid-and-nonref-skip.md) 防非阻塞流 UV 撕裂） |
-| **编码格式建议** | 优先 **H.264**（避免 H.265 拖慢下游解码 `~20%`） | 仅当业务明确指定 HEVC 输出或 4K 高帧率卸载时选用 `hevc_nvenc` / `h264_nvenc` |
+## 适用前提
 
-## 适用前提（When to use）
-- **主导瓶颈**：数据预处理链路重编码阶段耗时高（`CPU-bound`）、对象存储体积成本敏感（`IO-bound`）或下游训练/质检频繁重读视频切片。
-- **负载特征**：8-bit 4:2:0 SDR、0 B 帧、约 2 s 闭合 GOP 的跨分辨率切片（360p–4K 60fps）。
-- **生效前置条件**：评测时必须基于冻结参考 YUV、锁定色彩标记并关闭自动色彩空间转换，同时考核体积、速度与 VMAF/PSNR（含 P5/最低整段）。
+- 源内容与冻结的参考帧一致，输入输出帧数、PTS、分辨率和色彩语义已核验。
+- 优化目标包含画质、真实文件大小和编码时间。下游高频重读时，另计目标解码器吞吐与 CPU 成本。
+- CRF 只约束编码器的量化策略。固定 CRF 后，preset、画面和 GOP 改变均可能改变码率与质量。NVDEC 是解码路径。编码的质量参数在 x264、NVENC 或其他实际编码器设置。
 
-## 多硬件与平台适配矩阵（Hardware Matrix）
+## 多硬件差异与适配矩阵
 
-| 平台 / 芯片 | 对应实现或关键开关 | 实证状态 | 典型收益与拐点 | 平台特有坑点 / 无收益边界 |
-| :--- | :--- | :--- | :--- | :--- |
-| x86 CPU + NVIDIA RTX 5090 (`x86 / 5090`) | CPU：`libx264 veryfast/CRF20`（均衡）或 `superfast/CRF22`（极速）；GPU：4K 60fps 或高 CPU 负载时走 NVENC（解锁会话 + 8-slot Pinned Ring） | `verified` | `veryfast/CRF20` 省存储 `-23.7%`；`superfast/CRF22` 快 `1.66×` 且 `-4.8%` 体积；NVENC 仅在 4K 60fps 快 `2.5–2.7×` | 默认驱动 8×5090 整机限 8 路 NVENC（受限环境 2 路下 `≤1080p` 速度反慢于 CPU）；NVENC 体积大 `+15.1%`；x264 `fast/medium` 更慢且更大 |
-| 数据中心 NVIDIA GPU (`h100 / l40s / gb300`) | 无消费卡整机 8 路 NVENC 驱动限制（注意部分纯计算卡无 NVENC，需查具体 SKU） | `hypothesis` | 具备物理 NVENC 的数据中心卡可按并发实测拐点 | 体积膨胀规律（实时硬件编 vs 软编）大概率仍成立，需实测 |
-| Ascend NPU / ARM64 (`910b / 910c / arm64`) | CPU `libx264`（NEON 优化）或 DVPP 硬编 | `hypothesis` | ARM64 单核频率与 NEON 效率不同于 x86，需重测 Preset 速度曲线 | 尚未实测，切勿照搬 x86 FPS 数值 |
+| 平台 | 实测与使用条件 | 典型收益和失效边界 | 实证状态 |
+| :--- | :--- | :--- | :--- |
+| Linux x86_64 CPU | 单线程 libx264，约 2 秒闭合 GOP、0 B 帧，20 条混合分辨率 SDR。固定 veryfast 扫 CRF 18、20、22 | CRF 20 少 23.7% MP4、FPS 接近；CRF 22 少 41.7%，P5 <90 的样本增至 4/20；固定 CRF 18 的 fast/medium 未省体积 | verified（同 preset 改 CRF、固定 CRF 改 preset） |
+| RTX 5090 + Linux x86_64 | NVENC p1/hq VBR，两路并发是测试配置；软件基线为 ABR 或 CRF，按输出实际码率复配 | 混合分辨率直接替换的默认目标未达。4K 近 60 fps 有候选收益；按同负载重测后决定路由。配置组合数字与归因见案例 | hypothesis（迁移与路由）；案例有实测 |
+| Intel Iris Xe + Windows x86_64 | FFmpeg QSV，先验证输出的 PTS、帧序、重复时间戳与 profile | 部分材料可配对，跨 OS 与覆盖差异使结果无法作为同机替代；High10 参数解析失败，见硬件卡 | hypothesis（跨平台选型） |
+| 其他 GPU / ARM64 | 匹配硬件、OS、编码器版本、画质目标与并发后重测 | 速度和码率排序待测 | hypothesis |
 
-## 核心优化机制（单变量实证）
-1. **x264 `Preset × CRF` 帕累托三档选型（较 `veryfast / CRF 18` 基线：`163.4 MB / 28.7 FPS`）**：
-   - **默认均衡首选 — `veryfast / CRF 20`**：体积 **`-23.7%`**（`124.7 MB`）、速度持平（`29.2 FPS`）、中位 VMAF `95.41 (P5 93.45)` / PSNR `46.05 dB`。
-   - **速度优先甜点 — `superfast / CRF 22`**：编码提速 **`1.66×`**（`47.6 FPS`），且体积仍小 **`-4.8%`**（`155.5 MB`），中位 VMAF `95.92 (P5 94.30)` / PSNR `46.82 dB`。
-   - **极致省存储档 — `veryfast / CRF 22`**：体积 **`-41.7%`**（`95.3 MB`）、提速 `13%`（`32.5 FPS`），但有 `4/20` 条 VMAF P5 `<90`（最低 `83.11`），需配合低分抽检。
-2. **按分辨率混合路由（CPU 软编 + 4K 60fps 按需 NVENC）**：
-   - 将绝大多数 `≤1080p` 切片留在 CPU `libx264`，仅把 **4K 60fps** 重载路由到 NVENC（实测 `28.2–33.2` vs `11.6–15.2 FPS`，提速 `2.5–2.7×`），兼顾小体积与长尾吞吐。
+## 核心机制与复测顺序
 
-## 何时别用与无收益场景（When NOT to use / No-Gain）
+1. 固定输入画面、原生帧时钟和色彩标记。禁用未经计划的自动色彩转换。对参考帧做缓存前后哈希与 PTS 检查。
+2. H.264/H.265 与软硬编公平比较时，测实际视频包码率，以同一条视频的实测区间交集做内插值。在交集外保留缺测。可同时比较同 VMAF 的码率，并列出覆盖数。
+3. 测量 MP4 实际字节和纯视频包字节。后者除以呈现时长得到实际码率。CBR、ABR、VBR 与 CRF 各有输出分布，存储比较以实测为准。
+4. 逐条用全分量整段 PSNR、SSIM、VMAF 与帧级 P5 评分。整段门槛和帧级低分分别检查。编码计时时将评分排除，再按相同并发条件计算 FPS。
 
-### 无明显收益场景（No-Gain）
-- **高保真 0 B 帧训练切片盲切 H.265**：软编仅省 `2.3%` 存储（`155.88 vs 159.51 MB`），硬编反而大 `+2.6%`（`188.19 vs 183.42 MB`），却让下游视觉过滤/训练高频解码慢 **`~20%`**，得不偿失。关联实证：[H.264/H.265 软硬编与 x264 消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)。
-- **CPU 充裕且常规 `≤1080p` 负载下全面迁移 RTX 5090 NVENC**：在默认消费卡驱动会话受限（整机 8 路 / 单卡测试环境 2 路配额）下，单任务中位速度反低于 CPU `libx264`（`15.9–17.8` vs `42.0 FPS`）且体积大 **`+15.1%`**。
+## 何时别用与无收益场景
 
-### 负优化与副作用（Regression / Pitfalls）
-- **x264 固定 CRF 18 下选 `fast` 或 `medium` 追求高压缩率**：速度大跌 **`1.9×–2.4×`**（`12.8 / 10.1` vs `24.3 FPS`），体积反增 **`+4.4%–5.0%`**（固定 CRF 下更慢 preset 改变了心理视觉/前瞻量化基准）。
-- **x264 仅将 `veryfast` 切为 `superfast` 却不提高 CRF**：`superfast` 关闭了 MB-tree 与码率控制前瞻（单条实测重开 MB-tree + 10 帧前瞻即由 `3.36 → 1.64 MB`），导致总体积暴涨 **`+69.5%`**（`163.4 → 276.9 MB`）；必须同步切到 `CRF 22`。
-- **高并发 NVENC 未解锁驱动会话或未配多槽 Pinned Ring**：8×5090 默认驱动整机超 8 路即阻塞/失败；高并发非阻塞流提交缺少 8-slot pinned ring 会引发静默 UV 撕裂（详见 [视频解码与非阻塞 NVENC DMA](video-decode-nvdec-hybrid-and-nonref-skip.md)）。
+### 无明显收益场景
 
-## 验证方式与观测指标（How to verify）
-- **必看指标**：同源冻结 YUV 下的总文件体积（MB）、编码速度（FPS，分别看 `≤1080p` 中位与 `4K 60fps`）、中位与 P5 VMAF、整段最低 PSNR、以及下游解码吞吐影响。
+- **固定 CRF 18 通过 fast / medium 压文件体积**。在本次单线程 x86 SDR 负载，编码 FPS 从 veryfast 24.3 降到 12.8 / 10.1，体积增加 5.0% / 4.4%。画质提升与实际比特率上升同时发生。同画质省码率的收益需要独立试验。
+- **以 H.265 或 NVENC 全面替代 H.264 CPU 软编**。同目标档的体积、实际质量和吞吐需要一起核对。四路试验变更编码器、码控、线程或并发，采样轮次负载也有差异。4K 两条片段的收益只用于安排复测。下游解码惩罚缺少本轮同机测量。[配置组合对照](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
+- **将 Windows QSV 作为 Linux 同机 CPU 的替代控制**。设备、OS、解码器与有效片段覆盖都不同。QSV 的 Profile 解析、时间戳问题和缺失吞吐见案例。迁移时独立建基线并核对可比样本。
 
-## 实证案例与关联条目
-- 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
-- 关联解码与 DMA 页：[混合视频解码（NVDEC/CPU）、异步 CUVID 与非阻塞 NVENC DMA](video-decode-nvdec-hybrid-and-nonref-skip.md)
-- L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
-- 实证案例：[H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) · [8×RTX 5090 视频转码与 2B VLM 管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)
+### 负优化与副作用
+
+- **仅从 veryfast CRF 18 切到 superfast CRF 18**。帧速快约 56%，但文件多约 69.5%。superfast 的运动搜索更简单，MB-tree 和码率前瞻关闭，实际码率由 7.59 升到 12.87 Mbps。两项码控参数联合重开的归因与样本结果留在案例中。
+- **只用整段 PSNR 或跨视频 P5 中位数审批更高 CRF**。veryfast CRF 22 的整段 PSNR 均高于 40 dB，P5 中位数 91.99，最低单条 P5 为 83.11。帧级最低值还需独立检查。
+- **允许评分链自动转换色彩范围**。FFmpeg 日志中出现未预期的自动范围转换时，先显式约定输入标签再比较。检查编码入口和评分入口的滤镜日志并保留像素散列和 PTS 证据。[评分回滚记录](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
+
+## 验证方式与观测指标
+
+- 同一批切片报告目标与实测码率、PSNR 中位数和最低整段值、VMAF/P5、实际 MP4 大小、有效配对数与低分个数。允许缺测并明确筛查口径。
+- 性能使用同轮、同硬件、同并发和同计时边界。按分辨率、帧率和内容分层。查看累计墙钟和 CPU 时间，重复复测异常点，并计入下游解码成本后再迁移默认生产参数。
+
+## 关联条目
+
+- [编码配置联合对照、单变量 CRF 消融和失败证据](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
+- [NVDEC 与 CPU 解码](video-decode-nvdec-hybrid-and-nonref-skip.md) · [Linux x86_64 CPU](../hardware/cpu-x86-generic.md) · [RTX 5090](../hardware/nvidia-5090.md) · [Intel Iris Xe](../hardware/intel-iris-xe.md)
