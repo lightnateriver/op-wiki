@@ -26,6 +26,7 @@
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
 | [NVIDIA H100 硬件约束档案](wiki/hardware/nvidia-h100.md) | GPU | `h100` | NVLink 4.0 / PCIe / IB | `seed` |
 | [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB | `seed` |
+| [Intel Xeon Platinum 8378C 容器 Worker 约束档案](wiki/hardware/cpu-x86-xeon-8378c.md) | CPU | `x86`, `xeon-8378c` | 单 Worker 实测，物理 NUMA 和跨机互联待测 | `seed` |
 
 ---
 
@@ -45,6 +46,7 @@
 - _（待沉淀：Chunked Prefill / Continuous Batching、KV Cache 管理、CUDA Graph vs ACL Graph、Speculative Decoding 等）_
 
 ### 数据管线优化（Data Pipeline · L2）
+- [CPU 视频质检的槽位调度、编码尾段与准入诊断](wiki/data-pipeline/cpu-video-qc-slot-scheduling.md) — `verified` · `chip: x86, xeon-8378c` · 同机批次排序缩短编码封装 7.47%，区分冷 PTS、内存预留和编码排空。
 - [Ray Data 多阶段流式管线调度、背压与周期冻结治理](wiki/data-pipeline/ray-data-scheduling-and-backpressure.md) — `verified` · `chip: 5090, x86` · 根除 40 s `IssueDetector` 冻结、小数 `num_cpus` 解锁 `ResourceBudget`、物理标定代价分片（8 卡极差 `1.58 s`）、Smith's Rule 门控前置与单分片直通（含 `tasks_in_flight=1` 及块间 `empty_cache()` 回滚反例）。
 
 ---

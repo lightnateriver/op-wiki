@@ -4,18 +4,19 @@ domain: data-pipeline
 granularity: L3
 accelerator: [gpu, cpu]
 chip: [5090, x86]
-interconnect: pcie
+interconnect: [pcie, any]
 bottleneck: [cpu-bound, compute, io-bound]
 model_arch: [vlm, data-only]
-hardware: "8x NVIDIA RTX 5090 (2 NVDEC / 3 NVENC engines per GPU, PCIe) + 256-vCPU Linux x86_64"
-stack: "PyAV 17.1 + PyNvVideoCodec 2.2.3 + CUVID C++ ext + CUDA 12.8 + PIL / OpenCV + FFmpeg"
-os_env: "Linux x86_64, 256 logical CPUs"
+hardware: "8x NVIDIA RTX 5090（每卡 2 NVDEC / 3 NVENC，PCIe）+ 256-vCPU x86-64，CPU 路径单节点 60-vCPU / 110 GiB x86-64"
+stack: "GPU 路径 PyAV 17.1 + PyNvVideoCodec 2.2.3 + CUVID C++ ext + CUDA 12.8 + PIL/OpenCV/FFmpeg，CPU 路径 PyAV/libav + OpenCV + FFmpeg"
+os_env: "Linux x86-64，GPU 路径 256 逻辑核，CPU 路径在 cgroup 配额内绑逻辑核"
 status: verified
 updated: 2026-12-08
 tags: [video-decode, nvdec, cuvid, nvenc, hevc, trail-n, pyav, pinned-memory, dma, hybrid-decode]
 sources:
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
+  - cases/2026-12-08-cpu-video-qc-pipeline-ablation.md
 ---
 
 # 混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA
@@ -35,6 +36,7 @@ sources:
 | NVIDIA RTX 5090 + x86 (`5090 / x86`) | `nvdec_credits=8` + `≤1080p` 混合 CPU 分流；CUVID 同流异步 4 槽 unmap 环 + `40` 槽 LRU 解码池；纯 PyAV 进程内头探针；8/16 槽 pinned ring + `cudaEvent` 围栏；PyAV 2t + `TRAIL_N` 跳帧 | `verified` | 避开 `K=10` 悬崖；异步 CUVID 降解码 CPU **`-45.9%`**、40 槽池降重配 **`-69.4%`**；纯 PyAV 消 `2,505` 次 `ffprobe` fork（CPU `-72.7%`）；6 并发 NVENC DMA `4.3×`；`PyAV 2t` 比特一致 `1.46×`、`TRAIL_N` 0 像素差 | `K>8` 触发争用；`PyNvVideoCodec` 复用 surface 禁多线程预取；`sws_bicubic` 引发暗场色阶偏移；多槽环无 `cudaEvent` 围栏会静默串数；默认驱动 8×5090 整机限 8 路 NVENC（超 8 路/拉满 24 路需特定解锁） |
 | 数据中心 NVIDIA GPU (`h100 / l40s / gb300`) | 按物理 NVDEC 引擎数重新探测 `K` 拐点 | `hypothesis` | 物理 NVDEC 数量与驱动会话上限不同于消费卡，拐点需实测 | 切勿直接沿用 `K=8`，需先跑 `K=1..N` 进程级扩展探针 |
 | Ascend NPU (`910b / 910c`) | DVPP 硬件编解码引擎（非 NVDEC/NVENC） | `hypothesis` | 概念可借鉴（硬件解码槽位限流 + 非参考帧预过滤） | 底层 API 与内存对齐约束完全不同，须独立实测 |
+| Linux x86，60 槽，CPU 软解质检 | 相邻 VP9 基础窗口在单进程复用一个解码器，逐帧核对原生 PTS，异常回退 | `verified` · 单变量 | 52 对 VP9 窗口的预滚 −48.8%、进程 CPU −17.4%。固定 70 条整批仅 −0.27%（单轮），AV1 尾源仍在关键路径。AV1 顺序复用小测 −0.06%，C++ 基础特征替换无收益。 |
 
 ## 核心优化机制（单变量与探针实证）
 1. **RTX 5090 NVDEC `K=8` 拐点与机会式混合解码（`单变量` 扩展探针 + 对照实验）**：
@@ -55,6 +57,9 @@ sources:
 ## 何时别用与无收益场景（When NOT to use / No-Gain）
 
 ### 无明显收益场景（No-Gain）
+- **VP9 局部节省外推整批（单变量）**。8 条 VP9 源上的 52 对窗口少用约 169 CPU 秒，固定 70 条端到端只快约 3.13 秒（0.27%，单轮）。两版最终都在等一条 AV1 源编码，出片与 SHA 核验结果一致。按关键路径判断局部优化能否改善墙钟。
+- **AV1 用连续解码取代两次 seek（单变量）**。Linux x86 上的 3 对 AV1 质检窗预滚 413 → 161 帧，顺序复用墙钟 24.9027 → 24.8887 秒。队列共享两轮为 +0.83% 和 −3.02%。预滚减少未稳定缩短窗口耗时，固定开销未确认。保留原路径。
+- **把基础特征换成 C++ 融合算子（单变量 + Profiler实证）**。CPU 质检 12 窗口的特征 CPU 10.01 → 10.42 秒，窗口累计墙钟 101.28 → 102.42 秒。该部分初始占约 10% 进程 CPU，方向与撕裂约占 55%，融合未减少实测热点。9 条窗口有微小浮点差，阈值附近和最终产物还需检查。 [CPU 质检复盘](../../cases/2026-12-08-cpu-video-qc-pipeline-ablation.md)
 - **密集全帧采样（无跳帧空间）或全 I 帧 / 低 B 帧码流**：若下游需要解码几乎所有帧，或码流不含可安全丢弃的最高层 `TRAIL_N` 非参考包，非参考帧跳过收益接近 `0`。
 - **宿主机 CPU 已 100% 饱和时的混合 CPU 分流**：当 CPU 核无余量时，开启机会式 CPU 解码只会加剧核争抢，须先限制每卡最大 CPU 溢出路数或保持纯 NVDEC。
 - **CPU 充裕且常规 `≤1080p` 的离线重编码交付**：不必强上 NVENC 硬编或切换 H.265，参见 [视频重编码格式与 x264 帕累托选型](video-encode-codec-and-x264-pareto.md)。
@@ -72,11 +77,13 @@ sources:
 - `PyAV` 进程内解码显式设置解码线程（如 `2t`）与 OpenCV `cv2.setNumThreads(1)`，避免多 Actor 线程乘数爆炸。
 
 ## 验证方式与观测指标（How to verify）
+- **CPU 软件解码窗口（单变量）**。按格式固定同源同窗，验证逐帧 PTS、目标帧、窗口特征和预滚帧数。把解码器遍数、进程 CPU 与墙钟分开。整批还要复核最后完成源和成片 SHA。
 - **必看指标**：`nvidia-smi dmon` 的 `DEC / ENC` 利用率、各阶段 `nvdec_wait` vs `session_nvdec` vs `encoder_startup` 拆分耗时、`ffprobe` fork 次数、解码器 `reconfigure` 次数、解码像素 `max_abs_pixel_diff`、下游模型全量余弦 `p01 / min`。
 - **Profiler 证据**：调整 `nvdec_credits` 后观察单路 `session_nvdec` 时长是否突增；检查非参考帧跳帧回退率（正常应为 `0%`）。
 
 ## 实证案例与关联条目
 - 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
+- CPU 案例与调度：[单节点 x86 离线视频质检与切片复盘](../../cases/2026-12-08-cpu-video-qc-pipeline-ablation.md) · [CPU 槽位与编码排空](cpu-video-qc-slot-scheduling.md)
 - 关联编码选型页：[视频重编码格式选型（H.264/H.265）、软硬编边界与 x264 Preset/CRF 帕累托](video-encode-codec-and-x264-pareto.md)
 - L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
 - 正向与回滚实证：[8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×RTX 5090 六模型纯 FP16/BF16 TRT 视觉质检三轮复盘](../../cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md)

@@ -38,6 +38,7 @@ sources: []
 | **Ray Data 多卡管线周期性全机冻结 30–40 s，或报 `backpressured:tasks(ResourceBudget)`** | 查 Driver 日志是否卡在 Dashboard `/api/v0/tasks`，核对常驻 Actor `num_cpus` 总和与宿主机核数 | **IssueDetector 同步阻塞事件循环** 或 **Ray 逻辑核被常驻 Actor 占满饿死内部算子** | **L2**：清空 `issue_detectors_config.detectors`、给高并发 CPU Actor 设小数 `num_cpus`、小块 + LRU 派发（详见 [Ray Data 调度与背压治理](../wiki/data-pipeline/ray-data-scheduling-and-backpressure.md)） |
 | **视频管线增加 GPU 硬解并发后，单路解码/编码启动时长反暴涨 50%+** | 用进程级 `K=1..N` 探针测单卡 NVDEC 扩展曲线，对照 `nvidia-smi dmon` 的 `DEC/ENC` 与各阶段等待 | **突破单卡物理 NVDEC 引擎并发拐点**（如 RTX 5090 `K=8`）引发驱动/上下文争用 | **L3**：锁定 `nvdec_credits`、解码完提前归还槽位、对 `≤1080p` 溢出流走机会式 CPU 软解（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)） |
 | **混合分辨率视频管线 CPU 高、GPU 喂料空等，且日志频现解码器重建或子进程开销** | 统计 `ffprobe` 子进程 fork 次数、解码器 `reconfigure` 淘汰次数与 CUVID 每帧同步耗时 | **非标音轨反复 fork 外部探针**、**解码器软件上下文池过小颠簸**或**硬解逐帧 sync 拖垮 CPU** | **L3**：改纯 PyAV 进程内头探针（消 `ffprobe` fork）、扩容 `CUvideodecoder` LRU 池（如 `24→40`）、改同流异步多槽 unmap 环（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)） |
+| **CPU 视频作业占槽低，或批尾很长** | 对照实际 CPU 秒、已就绪数量、估算及实时内存、最后批次启动时间 | 无就绪可能卡在原生 PTS 或依赖。就绪多、实际内存有余且账面见底，查内存准入。最后一批已发出则查排空 | **L2**：先分类空槽，再做一阶段的同机对照。 [CPU 视频调度](../wiki/data-pipeline/cpu-video-qc-slot-scheduling.md) |
 
 ## 2. 二分排查步骤
 
@@ -60,6 +61,8 @@ sources: []
 - 跨 NUMA 节点搬运数据或容器 cgroup 静默 CPU 限流（详见 [host-os-triage.md](host-os-triage.md)）。
 
 ## 3. 常见误判清单
+- **把排队、节点部署和业务计时混在一起**。预留容量、端点状态、实际 Worker 与首个业务阶段分别核验。旧日志若只记完成事件，时间线右端的空白可能是尚在运行的长任务。
+- **按完成条数判断视频吞吐，或按满槽率估整批时间**。固定候选集和时间窗，复核完成的原片小时、出片密度与最后完成源。先拆估算导致的阻塞、真实内存压力和就绪耗尽，再判断预取或算子加速。 [局部与整批复盘](../cases/2026-12-08-cpu-video-qc-pipeline-ablation.md)
 - **无脑调大 `num_workers` 和 `prefetch_factor`**：会指数级放大内存和 `/dev/shm` 占用，还可能把 CPU 切换开销打爆。
 - **忽略 Python 对象跨 fork 的写时复制（CoW）**：Python 引用计数每次读取都会修改对象头，触发页面复制导致每个 worker 独享一份内存；大索引应存成 `numpy` / `pyarrow` / `mmap` 只读缓冲区。
 - **只看平均 `data_time` 不看 P99**：分布式训练受木桶效应支配，只要 1 张卡偶发慢 IO（straggler），所有卡都会在 AllReduce 处空等。
