@@ -68,3 +68,4 @@ sources:
 - [音视频离线管线累积消融](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md)
 - [RTX 5090 常驻显存及互联](../hardware/nvidia-5090.md)
 - [本地运行时和原生 CPU 准备](../system/os-local-runtime-and-native-preprocessing.md)
+- [扩散链路的容量边界、条件缓存与测量归因](diffusion-capacity-and-measurement.md)（同属常驻多模态显存排空、缓存边界与 OOM 诊断）

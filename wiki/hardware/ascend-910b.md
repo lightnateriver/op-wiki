@@ -18,10 +18,11 @@ sources:
 
 ## 1. 计算与原生精度特性
 - **核心架构**：AI Core 采用 **Cube（矩阵）+ Vector（向量）分离** 与 **AICPU** 协同模型；算子调度对 Cube/Vector 流水线重叠敏感。
-- **精度注意点**：无原生 FP8 Tensor 单元，低比特推理通常围绕 **BF16/FP16、W8A8（INT8）或 W8A16** 展开；切勿直接照搬 NVIDIA H100/GB300 的 FP8 量化结论。
+- **精度注意点**：无原生 FP8 Tensor 单元，低比特推理通常围绕 **BF16/FP16、W8A8（INT8）或 W8A16** 展开；实测 `TorchNPU 2.10.0.post4 / CANN 9.1` 扩散主线即为 INT8 线性与 BF16 接口，切勿直接照搬 NVIDIA H100/GB300 的 FP8 量化、CUDA FP8 wire、Sage 算子或 SM120 CTA/L2 经验（后端组合联合收益仅保留在 L4 案例）。
 
 ## 2. 显存容量与带宽特征
 - 不同子型号存在显存容量差异（常见 32GB / 64GB 档位），做大并发或长上下文部署前必须核对具体 SKU 的 HBM 容量与带宽。
+- **子型号证据边界（复用本卡 `chip: 910b`，整体保持 `seed`）**：8×910B3（64 GiB）的三种 VAE 后端组件与 VC+融合组合、8×910B1（64 GiB）的共享 FP16 存储配对分别记录在多模态扩散案例中；外部工作簿的 910B2 标签缺完整运行指纹，**禁止混算 910B1 / 910B2 / 910B3 速度倍率**，未确认的 Host/拓扑/带宽数值留待实测。
 - Decode 阶段同样受 HBM 带宽约束，同时需关注算子下发与小 kernel 碎片开销。
 
 ## 3. 互联拓扑与多卡扩展墙
@@ -35,13 +36,10 @@ sources:
 ## 5. Profiling 工具链与核心指标
 - 主力工具：`msprof`、`torch_npu.profiler`、`npu-smi info`。
 - 必看指标：Cube Active、Vector Active、AICPU 耗时占比、HCCL 通信占比、Host 下发空隙（Task Wait）。
+- **显存与进程观测口径**：driver 占用、PyTorch `allocated/reserved` 与进程 `RSS/PSS` 需各自独立核对，worker 退出后非零驱动基线不自动等于显存泄露；不依赖 CUDA 的通用排空与 OOM 诊断见 [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md)。
 
-## 6. 关联实证案例
+## 6. 关联实证案例与技术页
+- 多步消融实证：[多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
+- 关联技术页：[扩散容量与测量](../inference/diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)（910B 为 `hypothesis`）
 - 精确筛选命令：`python scripts/query_kb.py --chip 910b`
 - 查无收益反例：`python scripts/query_kb.py --chip 910b --outcome no-gain`
-
-
-## 7. 本轮子型号与证据边界（不新建同芯片卡）
-- 复用本卡`chip: 910b`，整体仍为`seed`，不以局部实测宣称整个系列验证完成。8卡910B3/64GiB的三种VAE后端组件和VC＋融合组合，与8卡910B1/64GiB的共享FP16存储配对分别见[总案例](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)；工作簿的910B2标签无完整运行指纹，不能混算B1/B2/B3速度。
-- 已测TorchNPU2.10.0.post4/CANN9.1环境下主线是INT8线性与BF16接口；CUDA FP8 wire、Sage算子及SM120 CTA/L2经验不能直接迁移。后端组合的联合收益仅保留案例；[容量与测量](../inference/diffusion-capacity-and-measurement.md)整理不依赖CUDA的诊断步骤。
-- driver占用与PyTorch allocated/reserved、进程RSS/PSS各自核对，worker退出后非零驱动基线不自动是泄露；未确认的Host/拓扑/带宽数值不填。

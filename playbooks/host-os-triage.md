@@ -11,6 +11,8 @@ updated: 2026-12-08
 tags: [playbook, triage, cpu, memory, numa, linux, os]
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
+  - cases/2026-12-08-cpu-video-qc-pipeline-ablation.md
+  - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
 ---
 
 # Host CPU、内存、NUMA 与操作系统瓶颈排查决策树
@@ -54,7 +56,7 @@ sources:
 - **忽略多卡之间的 Host 资源共享**：即使 GPU/NPU 算力完全独立，8 个推理/训练进程仍共享同一套宿主机内存带宽、Page Cache 与 PCIe Root。
 - **混淆任务账面内存预留与容器真实 cgroup 工作集，或忽略 `tmpfs` 扣减容器内存**：实测曾出现 184 个任务就绪、容器实际工作集仅 `31 GiB`（预算 `88 GiB`），却因共享阶段重复估算导致账面仅余 `0.46 GiB` 阻塞 `97%` 空槽；同时 `tmpfs` 暂存实占会直接计入容器 cgroup 内存限额（详见 [CPU 槽位调度与准入诊断](../wiki/data-pipeline/cpu-video-qc-slot-scheduling.md) 与 [Xeon 8378C 档案](../wiki/hardware/cpu-x86-xeon-8378c.md)）。
 
-## 4. 常驻多模态模型：Host与设备内存的二分（本轮反哺）
+## 4. 常驻多模态模型：Host 与设备内存的二分
 
 1. **驱动显存高** → 并列读取PyTorch allocated、reserved−allocated和驱动额外开销；先确定是不是活跃张量/通信/模型，不能把`empty_cache()`当释放活跃权重的方法。
 2. **请求后内存升高** → 等编码/封装/哈希排空，对同shape、同表和同阶段比较；切换表/首次形状触达单列，检查model/master身份与load次数，避免把合法常驻缓冲认作泄露。
@@ -63,4 +65,4 @@ sources:
 5. **parent或wrapper退出但卡未释放** → 核对完整子进程树、八rank、编码器子进程及CPU master/PSS；无RSS zombie与真正持有内存的活进程分开。外部任务占用时不强求全机归零，更不清他人进程。
 6. **采样无异常但仍OOM** → 10秒HBM/RSS或30秒PSS可能遗漏瞬时申请；以allocator高水位和首异常rank/阶段/申请量补证。使用已有单实例采样，不为每case另起监控或反复重载同模型。
 
-这些是内存/生命周期的观测方法，不宣称本轮做过Host NUMA、cgroup、PRoot或OS调参消融；原有相关规则保持。证据与例外见[扩散容量与测量](../wiki/inference/diffusion-capacity-and-measurement.md)及[总案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
+上述条目为内存与生命周期观测方法，不替代 Host NUMA、cgroup、PRoot 或 OS 调参消融；原有相关规则保持。证据与例外见[扩散容量与测量](../wiki/inference/diffusion-capacity-and-measurement.md)及[总案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。

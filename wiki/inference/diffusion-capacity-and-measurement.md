@@ -13,6 +13,7 @@ os_env: "Linux；内核、容器与Host型号不作跨环境推断"
 status: verified
 updated: 2026-12-08
 sources:
+  - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - raw/2026-12-08-diffusion-evidence-register.json
 ---
 
@@ -63,7 +64,6 @@ CPU master、锁页副本是Host预算；H2D变快不保证进程PSS同步降低
 - **消除不是关键路径的拷贝**：200次BF16补齐复制约84.521/113.464ms；移除后3200个真实Linear和完整预测一致，整步5746.128→5728.632ms、9519.139→9456.409ms，相对各原整步仅降低0.304%/0.659%，时间漂移存在。SwiGLU打包融合20步137.206→136.288s、212.326→210.421s，相对各原E2E也仅单样本不足1%；保留原路径，不宣称优化有效。
 - **短音频并行**：同FP32策略5秒decode0.05536→0.04943s，小幅绝对节约；相对原TF32快路径0.04076s反慢。10/15秒组件与5秒的调用/halo摊销条件分界应保留，不能笼统“八卡更快”。
 - **静态资源代理无收益**：Sage变体spill为0仍更慢、相同cubin无需重新GPU计时；CTA数、源代码更短、L2政策窗口不代替动态关键路径实测。
-
 - **NPU稀疏/图模式的负载边界**：8×910B1、50步、2K、相同queue2的Laser177.50→Veda175.67s，只有一条后续请求，Refiner/解码不在Base attention加速范围，不能证明稳定整网收益。相同queue1 Spark在768P122.49→132.42s、2K186.19→193.71s反慢，未定位单一底层原因；不能与queue2或未预热首请求混算。历史实验只作反例，当前质量要求排除稀疏配方。[案例N17/F20](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
 
 ### 负优化与副作用
@@ -89,5 +89,5 @@ CPU master、锁页副本是Host预算；H2D变快不保证进程PSS同步降低
 ## 来源与关联
 
 - [完整案例、四桶和数据来源](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)：S06/S12/S14/R21–R25/R35/R46。
-- [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)。
+- [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)；[常驻语音解码与低余量 OOM 退避](resident-decoding-and-batch-stability.md)。
 - [推理L0](../../playbooks/inference-triage.md)；[Host L0](../../playbooks/host-os-triage.md)；[5090硬件](../hardware/nvidia-5090.md)；[910B硬件](../hardware/ascend-910b.md)。

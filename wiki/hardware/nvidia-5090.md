@@ -43,6 +43,7 @@ sources:
 - **CUDA MPS 显存膨胀预警（实测确认）**：单卡 6+ 并发进程下开启 CUDA MPS 可明显提升并发吞吐（实测风暴压测 `+15.7%`），但 `nvidia-smi` 统计的物理显存显著上浮（压测曾推高至 `29.8 GiB`）；在 32 GB 显存红线下不可盲目开启，必须同步收紧各角色原生/PyTorch 显存预算。
 - **多模型 TensorRT 11.5 `USER_MANAGED` 共享工作区与 Myelin 图捕获坑（实测确认）**：32 GiB 卡共驻十余个 TRT 引擎时，全卡共享工作区由 `max(device_memory_size_v2)` 决定——收紧最高水位引擎的 `max_B` 与 `WORKSPACE` 预算可单卡净省 **`3.71 GiB`**（`6,302.6 → 2,592.0 MiB`）；切忌在 32 GiB 卡上盲目开启 `opt_level=5` + `MAX_B=16`（工作区膨胀 `+2.0–4.7 GiB` 且生成 Myelin `__myl_GathReshTran` 节点触发 `CUDA error 901` 迫使 CUDA Graph 禁用，端到端反慢 `+10.74 s`）。另 TRT 11.5 在 `sm_120` 建上下文时须改用 `ExecutionContextAllocationStrategy.USER_MANAGED` 且临时清除 `NVIDIA_TF32_OVERRIDE`。
 - **多模型常驻语音链路低余量 OOM 退避陷阱（实测确认）**：8 卡常驻共卡语音检测与识别链路中，重负载片后 ASR 推理卡显存余量跌至 **`2.3–2.8 GiB`** 即触发语言识别 OOM 与动态拆批，导致最慢分区 `421.8 s` 中高达 **`395 s` 耗在显式退避**（托管端最慢分区亦累计等待 `240 s`）；且仅将同卡分段解码器 KV 预算从 `8 → 4 GiB` 仍无法消除重试，须分别核算各角色活跃期与留足显存余量，绝不用 OOM 重试替代预算规划（详见 [音视频实证](../../cases/2026-12-08-rtx5090-av-pipeline-ablation.md#瓶颈诊断证据)）。
+- **多卡扩散 SP 仅分片下游阶段，不省去 SP 前临时峰值（实测确认）**：8×5090 原生 SP 扩散链路中，极端纵图输入在视觉位置插值（序列 split 之前）即单次申请约 **`10.12 GiB`**，即使干净首请求也会在进入 DiT 前 OOM；32 GB 预算必须合并核算 SP 前临时张量、通信、流式 decoder 与 Host 暂存重叠峰值（详见 [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md)）。
 
 ## 3. 媒体引擎物理规格与并发墙（NVDEC / NVENC 实测）
 - **物理引擎规格**：单卡 RTX 5090 配备 **2 个物理 NVDEC 引擎、3 个物理 NVENC 引擎**（8 卡机物理总计 16 NVDEC / 24 NVENC）。
@@ -57,7 +58,9 @@ sources:
 
 ## 4. 互联拓扑与多卡扩展墙
 - **最大硬红线：无 NVLink，卡间仅走 PCIe**（常受主板 PCIe 通道拆分、CPU Root Complex 与 PCIe P2P/ACS 配置制约）。
-- **并行选型建议**：能单卡放下的推理或视频流水线优先做 **DP（每卡独立副本 + 负载均衡调度）**；在多卡 5090 上直接照搬 H100/GB300 的 `TP=4/TP=8` 极易被 PCIe AllReduce 通信拖垮（跨卡 TP 仍待实证，默认视为 `hypothesis`）。
+- **并行选型场景分界**：
+  - **条件 A（单卡可容纳、DP 吞吐优先）**：能单卡放下的推理或视频流水线优先做 **DP（每卡独立副本 + 负载均衡调度）**；在多卡 5090 上直接照搬 H100/GB300 的 `TP=4/TP=8` 极易被 PCIe AllReduce / 细碎量化归约拖垮（详见多模态扩散案例 F01/F02，不盲目外推 TP/CP 组合）。
+  - **条件 B（多模态扩散单请求容量/时延受限）**：8 卡原生 SP（`SP8/PHAA2`）已有指定实测（CUDA 13 / PyTorch 2.12，与本卡既有 CUDA 12.8 / PyTorch 2.10 视觉管线证据按版本独立保存，不抹平栈差异），不可由“PCIe 优先 DP”推断 SP 无效；同机 FP8 wire 按 peer 16 字节对齐与局部输出预测聚合见 [packed 通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)。
 - **执行与图捕获**：`torch.compile(fullgraph=True, dynamic=True)` 配合持久化 Inductor/Triton 磁盘缓存可将 8 卡冷启时间减半（如 `~210–354 s → ~115–171 s`）；多进程共卡下严控 CUDA Graph 捕获档位数量以节省 32 GB 显存。
 
 ## 5. Profiling 工具链与核心指标
@@ -66,12 +69,7 @@ sources:
 
 ## 6. 关联实证案例与技术页
 - 常驻语音实验及 Host 环境见 [启动检查和批次稳定性](../inference/resident-decoding-and-batch-stability.md) 与 [受测 Intel x86_64 平台](cpu-x86-intel-f6m173.md)。
-- 正向多步消融案例：[8×RTX 5090 视频转码与多模态向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×RTX 5090 六模型纯 FP16/BF16 TRT 视觉质检管线三轮复盘](../../cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md)
+- 正向多步消融案例：[8×RTX 5090 视频转码与多模态向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×RTX 5090 六模型纯 FP16/BF16 TRT 视觉质检管线三轮复盘](../../cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md) · [多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
 - 无收益与选型边界案例：[均衡管线 VLM 量化无收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md) · [H.264/H.265 软硬编与 x264 Preset/CRF 帕累托消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)
-- 关联技术页：[Blackwell 精度与 VLM 量化权衡](../inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) · [多模型 TRT 显存与选择性 CUDA Graph](../inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) · [混合视频解码与非阻塞 NVENC DMA](../data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) · [视频重编码格式与 x264 帕累托选型](../data-pipeline/video-encode-codec-and-x264-pareto.md) · [Ray Data 调度与背压治理](../data-pipeline/ray-data-scheduling-and-backpressure.md)
+- 关联技术页：[Blackwell 精度与 VLM 量化权衡](../inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) · [多模型 TRT 显存与选择性 CUDA Graph](../inference/gpu-tensorrt-multi-model-vram-and-cuda-graph.md) · [扩散 packed 通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md) · [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md) · [混合视频解码与非阻塞 NVENC DMA](../data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) · [视频重编码格式与 x264 帕累托选型](../data-pipeline/video-encode-codec-and-x264-pareto.md) · [Ray Data 调度与背压治理](../data-pipeline/ray-data-scheduling-and-backpressure.md)
 - 检索命令：`python scripts/query_kb.py --chip 5090` / `python scripts/query_kb.py --chip 5090 --outcome no-gain`
-
-## 7. 多卡扩散负载的新增场景分界（2026-12-08收割）
-- **条件A：单卡可容纳、DP吞吐优先**仍沿用第4节；**条件B：多模态扩散单请求容量/时延**的8卡原生SP已有指定实测，不能由“PCIe优先DP”推断SP无效。新增通信路径见[packed通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)，未证明所有TP/CP组合有效。
-- SP只降低实际被切分阶段的容量：极端纵图视觉位置插值在SP之前申请约10.12GiB，干净首请求也会OOM；32GB预算必须包含临时张量、通信、decoder与Host暂存的重叠峰值。见[容量与测量](../inference/diffusion-capacity-and-measurement.md)。
-- 不新增推测TFLOPS/带宽/Host型号。本轮CUDA13/PyTorch2.12扩散证据与本卡已有CUDA12.8/PyTorch2.10视觉管线证据独立保存，不把版本差异抹平。全量来源见[总案例](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。

@@ -13,6 +13,7 @@ os_env: "Linux；内核、容器与Host型号不作跨环境推断"
 status: verified
 updated: 2026-12-08
 sources:
+  - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - raw/2026-12-08-diffusion-evidence-register.json
 ---
 
@@ -62,13 +63,13 @@ T2VA5秒每peer QKV包5,648,940字节，I2VA5秒5,944,752字节；后者已为16
 
 ### 负优化与副作用
 
-- 条件A“大包SP字节对齐”和条件B“TP数值归约”必须分开，后者还涉及量化/求和/布局调度；不能概括“量化通信都快/都慢”。本轮TP/CP拓扑属于联合实验，其数值、性能和小collective副作用仅保留在[案例F01](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
-- 更换PHAA块数时首块量化/交换一致不足证明完整DiT；本轮其他块数完整预测未过门槛，差异首发未定位，故保留原PHAA2。不能以组件正确性替代深层/回程验收。
+- 条件A“大包SP字节对齐”和条件B“TP数值归约”必须分开，后者还涉及量化/求和/布局调度；不能概括“量化通信都快/都慢”。前述TP/CP拓扑属于联合实验，其数值、性能和小collective副作用仅保留在[案例F01](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
+- 更换PHAA块数时首块量化/交换一致不足证明完整DiT；实验中其他块数完整预测未过门槛，差异首发未定位，故保留原PHAA2。不能以组件正确性替代深层/回程验收。
 - CE-send首形状240秒超时，根因未定位，后续shape未执行；保留失败，不自动重试或记0ms。
 
 ## 关键配置与回退
 
-- 对齐选项只在已经启用的CUDA FP8传输分支生效，基线未开启FP8时不改变主路。测试版本可用`XGEN_PHAA_FP8_ALIGN16=0`关闭；生产启动预设与显式覆盖优先级必须测试。
+- 对齐选项只在已经启用的CUDA FP8传输分支生效，基线未开启FP8时不改变主路。需保留独立 FP8 wire 16 字节对齐开关（可显式置 `0` 关闭并回退至旧协议）；生产启动预设与显式覆盖优先级必须测试。
 - 不为该优化引入第二套调度/decoder/cache，复用原SP组/PHAA注册器；SAP独立于传输精度配置。
 - 稀疏、FP4/Sage3、改变V量化范围均是另一个数值配方，本条不包含它们。
 
@@ -81,5 +82,5 @@ T2VA5秒每peer QKV包5,648,940字节，I2VA5秒5,944,752字节；后者已为16
 
 ## 来源与关联
 
-- [本轮总案例及所有失败/分母](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，证据S01/S03/S11/R26/R27/R41。
+- [多模态扩散总案例及所有失败/分母](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，证据S01/S03/S11/R26/R27/R41。
 - [容量与测量](diffusion-capacity-and-measurement.md)；[5090](../hardware/nvidia-5090.md)；[910B](../hardware/ascend-910b.md)。

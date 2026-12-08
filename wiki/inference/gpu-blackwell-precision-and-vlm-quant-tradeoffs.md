@@ -8,7 +8,7 @@ interconnect: [single-card, pcie]
 bottleneck: [compute, memory-cap, launch-bound]
 model_arch: [vlm, dense, diffusion]
 hardware: "8x NVIDIA RTX 5090 (32GB GDDR7, sm_120, PCIe)"
-stack: "PyTorch 2.10.0+cu128 + CUDA 12.8 + cuDNN 9.10.2 + Triton 3.6"
+stack: "PyTorch 2.10.0+cu128 / 2.12.0+cu130 + CUDA 12.8 / 13.0 + cuDNN 9.10+ + Triton 3.6–3.7"
 os_env: "Linux x86_64"
 status: verified
 updated: 2026-12-08
@@ -65,11 +65,11 @@ sources:
 - **FP16 累加与纯 FP16 TRT 极端帧溢出风险**：开启 `allow_fp16_accumulation=True` 前必须全量抽检真实数据的残差激活峰值（本例 2B VLM 实测峰值 `14,912`，距 FP16 上限 `65,504` 仍有 `4.4×` 余量故 `0` 溢出）；在视觉 ViT（如 V-JEPA2）编译纯 FP16 TensorRT 引擎时，实测全黑（全 `0`）或过曝（`255`）帧会直接引发浅层 `NaN/Inf` 溢出，必须将敏感浅层（如 Block 0/1）锁为 BF16 护栏（详见 [多模型 TRT 显存与选择性 CUDA Graph](gpu-tensorrt-multi-model-vram-and-cuda-graph.md)）。
 
 
-### 扩散模型的同精度候选：与上文VLM管线分开（2026-12-08）
-- **场景分界**：上文2B级VLM/均衡媒体管线保持全部结论；本轮是8×5090、PyTorch2.12/CUDA13、SP8五图扩散推理。主GEMM实际`fast_accum=False`且A/B各有独立FP32 scale，不能拿硬编码`fast_accum=True`或合并scale的库封装冒充等配置。
-- **No-Gain / 单变量**：同精度cuBLASLt的FFN down组件3.903→3.387ms，但完整DiT5850.175→5805.991ms（相对原5850.175ms仅降0.755%）；另一shape也不足1%，未证明稳定整网收益。SwiGLU/FP8打包与消除补齐复制亦为局部变快、整步收益不足；保持权重量化、BF16舍入、全局scale和有效FP8字节再测试，详见[四桶N01–N04](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
-- **Failed/Reverted / 单变量系列与Profiler实证**：CTA/寄存器封顶、TMA、warp分工、exp近似、分母低精度、FP32x2、shared spilling、L2政策等候选覆盖数值失败、实际更慢或未执行；“spill归零”“指令更少”“编译通过”都不足以采纳。各项实测与已知/未知根因在[四桶F07–F16](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，统一诊断见[容量与测量](diffusion-capacity-and-measurement.md)。
-- Sage3/稀疏/FP4改变attention精度配方，用户已排除；不得作为保持原dense Sage精度的优化。本轮不改变上文其他任务的NVFP4/MXFP8适用边界。
+### 扩散模型的同精度候选：与上文 VLM 管线分开
+- **场景分界**：上文 2B 级 VLM / 均衡媒体管线保持全部结论；多模态扩散场景为 8×5090、PyTorch 2.12 / CUDA 13、SP8 五图推理。主 GEMM 实际 `fast_accum=False` 且 A/B 各有独立 FP32 scale，不能拿硬编码 `fast_accum=True` 或合并 scale 的库封装冒充等配置。
+- **No-Gain / 单变量**：同精度 cuBLASLt 的 FFN down 组件 `3.903 → 3.387 ms`，但完整 DiT `5850.175 → 5805.991 ms`（相对原 `5850.175 ms` 仅降 `0.755%`）；另一 shape 也不足 `1%`，未证明稳定整网收益。SwiGLU/FP8 打包与消除补齐复制亦为局部变快、整步收益不足；保持权重量化、BF16 舍入、全局 scale 和有效 FP8 字节再测试，详见 [四桶 N01–N04](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
+- **Failed/Reverted / 单变量系列与 Profiler 实证**：CTA/寄存器封顶、TMA、warp 分工、exp 近似、分母低精度、FP32x2、shared spilling、L2 政策等候选覆盖数值失败、实际更慢或未执行；“spill 归零”“指令更少”“编译通过”都不足以采纳。各项实测与已知/未知根因在 [四桶 F07–F16](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，统一诊断见 [容量与测量](diffusion-capacity-and-measurement.md)。
+- Sage3 / 稀疏 / FP4 改变 attention 精度配方，质量门禁已排除；不得作为保持原 dense Sage 精度的优化。上述扩散结论不改变上文其他任务的 NVFP4 / MXFP8 适用边界。
 
 ## 关键配置与落地要点
 - 先跑逐层激活 `max_abs` 统计与单变量 BF16 vs 低精度端到端 A/B，再决定是否引入量化。
@@ -83,5 +83,6 @@ sources:
 ## 实证案例与关联条目
 - 关联硬件卡：[NVIDIA RTX 5090 硬件约束档案](../hardware/nvidia-5090.md)
 - L0 排查树：[推理延迟与吞吐排查决策树](../../playbooks/inference-triage.md)
-- 正向实证：[8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)
+- 关联技术页：[扩散容量与测量](diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](diffusion-packed-communication-and-sharded-output.md)
+- 正向实证：[8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)
 - 无收益反例：[8×RTX 5090 均衡多阶段管线中 VLM 8-bit/FP16 量化无显著端到端收益复盘](../../cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md)
