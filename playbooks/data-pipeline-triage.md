@@ -37,6 +37,7 @@ sources: []
 | **数据已就绪，但 Profiler 显示大段 `cudaMemcpy` 或 `pin_memory` 阻塞** | 看 PyTorch Profiler 中 `aten::to` / `pin_memory` 是否阻塞计算流 | **同步 H2D 拷贝或同步锁页内存分配未 Overlap** | **L2/L3**：复用双缓冲 Pinned Ring + `to(device, non_blocking=True)` + 独立 Copy Stream（详见 [Blackwell 精度与无损优化](../wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)） |
 | **Ray Data 多卡管线周期性全机冻结 30–40 s，或报 `backpressured:tasks(ResourceBudget)`** | 查 Driver 日志是否卡在 Dashboard `/api/v0/tasks`，核对常驻 Actor `num_cpus` 总和与宿主机核数 | **IssueDetector 同步阻塞事件循环** 或 **Ray 逻辑核被常驻 Actor 占满饿死内部算子** | **L2**：清空 `issue_detectors_config.detectors`、给高并发 CPU Actor 设小数 `num_cpus`、小块 + LRU 派发（详见 [Ray Data 调度与背压治理](../wiki/data-pipeline/ray-data-scheduling-and-backpressure.md)） |
 | **视频管线增加 GPU 硬解并发后，单路解码/编码启动时长反暴涨 50%+** | 用进程级 `K=1..N` 探针测单卡 NVDEC 扩展曲线，对照 `nvidia-smi dmon` 的 `DEC/ENC` 与各阶段等待 | **突破单卡物理 NVDEC 引擎并发拐点**（如 RTX 5090 `K=8`）引发驱动/上下文争用 | **L3**：锁定 `nvdec_credits`、解码完提前归还槽位、对 `≤1080p` 溢出流走机会式 CPU 软解（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)） |
+| **混合分辨率视频管线 CPU 高、GPU 喂料空等，且日志频现解码器重建或子进程开销** | 统计 `ffprobe` 子进程 fork 次数、解码器 `reconfigure` 淘汰次数与 CUVID 每帧同步耗时 | **非标音轨反复 fork 外部探针**、**解码器软件上下文池过小颠簸**或**硬解逐帧 sync 拖垮 CPU** | **L3**：改纯 PyAV 进程内头探针（消 `ffprobe` fork）、扩容 `CUvideodecoder` LRU 池（如 `24→40`）、改同流异步多槽 unmap 环（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)） |
 
 ## 2. 二分排查步骤
 
@@ -64,3 +65,6 @@ sources: []
 - **只看平均 `data_time` 不看 P99**：分布式训练受木桶效应支配，只要 1 张卡偶发慢 IO（straggler），所有卡都会在 AllReduce 处空等。
 - **凭单卡孤立测速就把全链路视频预处理全切到 GPU NVDEC**：单卡空闲时 NVDEC 虽比 CPU 软解快数倍，但若同卡还有其他阶段高并发占满 NVDEC 槽位，会触发 >90% 准入超时回退并拖垮全链路（详见 [混合视频解码与非参考帧跳过](../wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md)）。
 - **用 `sws_bicubic` 融合缩放替代高精度缩放不做暗场抽检**：部分码流（如暗场 BT.709）会产生色阶偏移导致下游视觉模型出现严重余弦离群，换缩放后端务必抽检全量 `p01/min` 精度。
+- **上游解码喂料仍饥饿时盲目先优化下游 GPU 算子**：在 15,763 条 8×5090 实测中，先做 GPU 侧局部加速而未打通异步 CUVID 与 40 槽解码池时，端到端收益为 `0%`（甚至 SM 跌至 `80.5%`）；必须先看 `input_wait` 确认喂料不饿再压榨算子。
+- **异步多槽 Pinned DMA 环不配 `cudaEvent` 围栏或槽数小于并发子批数**：高并发下不会报错但会静默覆写前一批读出缓冲（实测 `0.6%` 样本分数串片），务必确保 `ring_slots >= max_inflight × sub_slots` 并加逐槽事件围栏。
+- **训练视频重编码迷信 `x264 fast/medium` 或盲切 H.265**：固定 CRF 18 下 `fast`/`medium` 比 `veryfast` 慢 `1.9–2.4×` 且文件反大 `4–5%`；高保真 0 B 帧口径下 H.265 仅省 `2.3%` 存储却拖慢下游解码 `~20%`（详见 [H.264/H.265 软硬编与 x264 消融复盘](../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md)）。

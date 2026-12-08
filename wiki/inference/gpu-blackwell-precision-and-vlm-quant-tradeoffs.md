@@ -16,6 +16,7 @@ tags: [blackwell, sm_120, 5090, bf16, fp16, fp8, mxfp8, nvfp4, vlm, outliers, to
 sources:
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
+  - cases/2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md
 ---
 
 # Blackwell SM120 精度路径选择、VLM 量化离群保护与无损 BF16 优化
@@ -60,7 +61,7 @@ sources:
 ### 负优化与副作用（Regression / Pitfalls）
 - **朴素 PTQ `NVFP4` 量化 2B VLM**：推理提速 `1.61×`，但受 `18,432` 级激活离群值冲击，全量余弦暴跌至 **`0.8895–0.9019`**，彻底不可用。
 - **在 `sm_120` 上调用 PyTorch 2.10 `BlockWise1x128` FP8**：直接抛出 `NotImplementedError`（SM90 专属）。
-- **FP16 累加溢出风险**：开启 `allow_fp16_accumulation=True` 前必须全量抽检真实数据的残差激活峰值（本例 2B VLM 实测峰值 `14,912`，距 FP16 上限 `65,504` 仍有 `4.4×` 余量故 `0` 溢出；若模型激活超过 `30,000+` 或含极端异常样本极易 `NaN`）。
+- **FP16 累加与纯 FP16 TRT 极端帧溢出风险**：开启 `allow_fp16_accumulation=True` 前必须全量抽检真实数据的残差激活峰值（本例 2B VLM 实测峰值 `14,912`，距 FP16 上限 `65,504` 仍有 `4.4×` 余量故 `0` 溢出）；在视觉 ViT（如 V-JEPA2）编译纯 FP16 TensorRT 引擎时，实测全黑（全 `0`）或过曝（`255`）帧会直接引发浅层 `NaN/Inf` 溢出，必须将敏感浅层（如 Block 0/1）锁为 BF16 护栏（详见 [多模型 TRT 显存与选择性 CUDA Graph](gpu-tensorrt-multi-model-vram-and-cuda-graph.md)）。
 
 ## 关键配置与落地要点
 - 先跑逐层激活 `max_abs` 统计与单变量 BF16 vs 低精度端到端 A/B，再决定是否引入量化。
