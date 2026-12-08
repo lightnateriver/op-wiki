@@ -10,6 +10,9 @@ Checks:
 5. No broken local Markdown links in index.md and cases/index.md (and linked sub-indexes).
 6. No orphan managed docs missing from index.md (or linked sub-indexes) / cases/index.md.
 7. Freshness warning for non-concept, non-hardware, non-deprecated docs older than 180 days.
+8. Hardware profile cards (wiki/hardware/) must not specify model_arch.
+9. Root index.md must not link individual L4 case files (cases/*.md except cases/index.md).
+10. No leftover Git merge conflict markers in managed docs or top-level governance/index files.
 """
 
 from __future__ import annotations
@@ -49,6 +52,34 @@ NOT_TO_USE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 EVIDENCE_LINK_RE = re.compile(r"\((?:\.\./)*(?:cases|raw)/[^)]+\.md\)")
+CONFLICT_START_RE = re.compile(r"^<{7}(?:\s|$)")
+CONFLICT_MID_RE = re.compile(r"^={7}$")
+CONFLICT_END_RE = re.compile(r"^>{7}(?:\s|$)")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def find_conflict_markers(text: str) -> list[tuple[int, str]]:
+    """Detect leftover Git merge conflict markers outside fenced code blocks."""
+    hits: list[tuple[int, str]] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for idx, line in enumerate(text.splitlines(), 1):
+        m = FENCE_RE.match(line)
+        if m:
+            token = m.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = token[0]
+                fence_len = len(token)
+            elif token[0] == fence_char and len(token) >= fence_len:
+                in_fence = False
+            continue
+        if in_fence:
+            continue
+        if CONFLICT_START_RE.match(line) or CONFLICT_MID_RE.match(line) or CONFLICT_END_RE.match(line):
+            hits.append((idx, line.strip()))
+    return hits
 
 
 def _strip_yaml_comment(val: str) -> str:
@@ -193,6 +224,24 @@ def main() -> int:
     reachable = collect_index_graph(root_index, errors)
     cases_reachable = collect_index_graph(cases_index, errors) if cases_index.exists() else set()
 
+    if root_index.exists():
+        for target in extract_local_md_links(root_index):
+            try:
+                rel_target = target.relative_to(ROOT).as_posix()
+            except ValueError:
+                continue
+            if rel_target.startswith("cases/") and rel_target != "cases/index.md":
+                errors.append(
+                    f"index.md: do not link individual L4 case '{rel_target}' directly "
+                    f"(register individual cases in cases/index.md only)"
+                )
+
+    for top_doc in ("README.md", "AGENTS.md", "index.md", "log.md", "cases/index.md"):
+        p = ROOT / top_doc
+        if p.exists():
+            for line_no, marker in find_conflict_markers(p.read_text(encoding="utf-8")):
+                errors.append(f"{top_doc}:{line_no}: leftover Git merge conflict marker '{marker}'")
+
     managed_files: list[Path] = []
     for folder in MANAGED_DIRS:
         base = ROOT / folder
@@ -206,6 +255,8 @@ def main() -> int:
     for path in managed_files:
         rel = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8")
+        for line_no, marker in find_conflict_markers(text):
+            errors.append(f"{rel}:{line_no}: leftover Git merge conflict marker '{marker}'")
         meta, body = parse_frontmatter(text)
         if meta is None:
             errors.append(f"{rel}: missing YAML frontmatter")
@@ -233,6 +284,16 @@ def main() -> int:
                 )
             else:
                 status_counts[status] = status_counts.get(status, 0) + 1
+
+        if (
+            rel.startswith("wiki/hardware/")
+            or domain == "hardware"
+            or granularity == "hardware"
+        ) and meta.get("model_arch"):
+            errors.append(
+                f"{rel}: hardware profile card must not specify 'model_arch' "
+                f"(hardware cards are model-agnostic)"
+            )
 
         for arch in parse_list_field(meta.get("model_arch", "")):
             if arch.lower() not in VALID_ARCHES:

@@ -13,11 +13,11 @@ description: op-wiki 核心约束入口：定义本知识库的作用、读写�
 
 1. **查库必先读路由或跑筛选**：先读 `index.md`（或跑 `python scripts/query_kb.py --chip ... --arch ... --outcome ...`），按需只打开 **1–3 篇**最相关文档与对应芯片的 `wiki/hardware/<vendor>-<chip>.md`，严禁全库通读防 Context Rot。
 2. **跨硬件 / 跨 CPU / 跨 OS 自动降级**：引用本库结论前必须核对 `accelerator`、`chip`、`interconnect`、`os_env`、`model_arch`、`bottleneck` 与「何时别用与无收益场景」；**仅在 A 硬件/OS 验证的结论迁到 B 硬件/OS（如 H100→910B/5090、x86→ARM64）时，禁止直接当 `verified` 照搬，必须按 `hypothesis` 提示风险并先核对硬件档案卡**。
-3. **遇到不在列表的新硬件，按规范建卡扩展**：若任务涉及 `wiki/hardware/` 尚未收录的芯片或 CPU 平台，**绝不编造硬件规格**，按 `.agents/rules/placement-and-taxonomy.md` 第 3 节新建 `wiki/hardware/<vendor>-<chip>.md`（或 `cpu-<arch>-<chip>.md`）、登记到 `index.md` 并在相关技术页的「多硬件适配矩阵」补行。
-4. **无收益与负优化同等入库，严防伪归因**：参考知识库但**无提升（`no-gain`）或负优化（`failed`/`reverted`）**的尝试，必须反哺对应 `wiki/` 的「何时别用与无收益场景」与 `cases/`；未单独拆测的联合改动禁止标为 `wiki/` 里的 `verified` 通用规律（`check_kb.py` 强制校验 `verified` 溯源）。
-5. **优先归并，过滤噪音，拒绝按芯片复制目录**：禁止建 `wiki/910b/`、`wiki/h100/` 这类重复目录树；通用技术按主题归并+文内写多硬件矩阵，单平台专属用 `npu-*` / `gpu-*` / `cpu-*` / `mem-*` / `os-*` 前缀；专项收割时剔除纯业务 bugfix。
+3. **遇到不在列表的新硬件，先查重再建卡扩展**：若任务涉及 `wiki/hardware/` 尚未收录的芯片或 CPU 平台，先跑 `python scripts/query_kb.py --domain hardware` 确认无可合并同代卡，再按 `.agents/rules/placement-and-taxonomy.md` 第 3 节新建 `wiki/hardware/<vendor>-<chip>.md`（或 `cpu-<arch>-<chip>.md`，**禁止填写 `model_arch` 字段**，**绝不编造硬件规格**）、登记到 `index.md` 并在相关技术页的「多硬件适配矩阵」补行。
+4. **无收益与负优化同等入库，严防伪归因与分母失真**：参考知识库但**无提升（`no-gain`）或负优化（`failed`/`reverted`）**的尝试，必须反哺对应 `wiki/` 的「何时别用与无收益场景」与 `cases/`；未单独拆测的联合改动禁止标为 `wiki/` 里的 `verified` 通用规律（`check_kb.py` 强制校验 `verified` 溯源）；所有百分比/加速比必须显式写清对比基线与分母。
+5. **增量合并不覆盖，优先归并去重，严守路由层级**：修改既有文档前必须**全文通读**，严禁删改其他轮次已验证的场景边界与 `sources`（看似冲突的结论写成「条件 A vs 条件 B」场景分界）；禁止建 `wiki/910b/`、`wiki/h100/` 这类按芯片复制目录；多硬件适配矩阵同一芯片已有行时就地合并补充，禁止追加重复行；根 `index.md` 禁止直接挂单篇 `cases/20*.md` 链接；专项收割时剔除纯业务 bugfix。
 6. **脱敏红线**：严禁写入 API Key/Token、内网 IP/域名、主机名、SSH 配置、私有绝对路径、内部项目代号、未公开数据样本或私有业务源码；模型与负载一律泛化描述。
-7. **多机协作、校验与 Push 门禁**：写本库前先 `git pull --rebase`（工作区干净时）；写完必须同步 `index.md` / `cases/index.md` / `log.md` 并跑通 `python scripts/check_kb.py`（`0 errors`）；**默认只落盘待审 diff；仅当用户明确要求 push 时，才在脱敏自检与 `check_kb.py` 通过后执行 `git commit` & `git push`**（支持按用户要求直推 `main` 或推 `harvest/YYYY-MM-DD-<slug>` 分支）。
+7. **多会话隔离、校验与两段式 Push 门禁**：并发收割或审阅前先 `git fetch origin main`，**基于最新 `origin/main` 在系统临时目录创建独立 `git worktree` 操作，绝不直接切换主本地克隆 `HEAD`，推送后及时清理临时 worktree**；写完必须同步 `index.md` / `cases/index.md` / `log.md`（及对应 `playbooks/`，含 `host-os-triage.md`）并跑通 `python scripts/check_kb.py`（`0 errors`）；**收割会话默认只推 `harvest/YYYY-MM-DD-<slug>` 分支（禁止未审直推 `main`）**，由审阅会话核查冲突与归并后再合入 `main`。
 
 ## 3. 详细约束与工作流目录（`.agents/`）
 

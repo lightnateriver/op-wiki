@@ -39,12 +39,12 @@ description: op-wiki 分类与落位约束：规定 L0-L4 粒度体系、异构�
 当新任务涉及**当前 `wiki/hardware/` 尚未收录的芯片或 CPU 平台**（例如 `B200`、`MI300X`、`910D`、国产其他加速卡，或 `Kunpeng 920`、`Grace`、`EPYC` 等 Host 平台）时，按以下 5 步自动扩展，**无需修改任何脚本白名单**（`scripts/check_kb.py` 仅校验 `chip` 标签格式为小写字母/数字/短横线）：
 
 1. **先查重并确定标准化 `chip` 标签**：
-   - 先看 `index.md` 的「硬件约束档案」表确认是否已有同义卡（禁止同时造 `ascend910b` 和 `910b`）；
+   - 先跑 `python scripts/query_kb.py --domain hardware` 并核对 `index.md` 的「硬件约束档案」表，确认是否已有同义或同代宿主卡可复用/合并（禁止同时造 `ascend910b` 和 `910b`，或为同宿主重复建泛化卡与具体型号卡）；
    - 新标签统一采用简短小写 `kebab-case`（如 `b200`、`mi300x`、`910d`、`kunpeng`、`epyc`）。
 2. **按 `templates/hardware.md` 新建硬件档案卡**：
    - 加速卡命名：`wiki/hardware/<vendor>-<chip>.md`（如 `nvidia-b200.md`、`amd-mi300x.md`、`ascend-910d.md`）；
    - Host CPU 平台命名：`wiki/hardware/cpu-<arch>-<chip>.md`（如 `cpu-arm64-kunpeng.md`、`cpu-x86-epyc.md`）；
-   - **防幻觉铁律**：只写本次实测或权威确认的约束（精度、显存、互联、图机制、Profiling 工具），未知项标明待实测，**严禁靠记忆编造算力/带宽数字**；初始标 `status: seed` 或 `hypothesis`，实证充分后升 `verified`。
+   - **Schema 与防幻觉铁律**：硬件档案卡与具体模型无关，**禁止填写 `model_arch` 字段**（`check_kb.py` 强制校验）；只写本次实测或权威确认的约束（精度、显存、互联、图机制、Profiling 工具），未知项标明待测，**严禁靠记忆编造算力/带宽数字**；初始标 `status: seed` 或 `hypothesis`，实证充分后升 `verified`。
 3. **同步登记到 `index.md` 与 `log.md`**：
    - 在 `index.md` 的「硬件约束档案」表格追加一行链接与核心定位，并在 `log.md` 记录本次新增硬件卡。
 4. **反哺相关通用 `wiki/` 技术页与 `probes/`**：
@@ -74,6 +74,7 @@ description: op-wiki 分类与落位约束：规定 L0-L4 粒度体系、异构�
 
 ## 6. 合并 vs 新建、命名与扩容规范
 
-- **优先合并**：对已有技术的新硬件适配、新版本变化、新无收益边界或冲突修正，一律优先合并到旧文档；单篇超过 ~250 行再拆分。
+- **优先合并**：对已有技术的新硬件适配、新版本变化、新无收益边界或冲突修正，一律优先增量合并到旧文档（严禁删改他轮既有有效边界与 `sources`，多硬件矩阵同芯片行就地合并）；单篇超过 ~250 行再拆分。
+- **路由层级边界**：根 `index.md` 只登记 L0 入口、硬件档案卡与 `wiki/` 主题页，**禁止直接链接单篇 `cases/20*.md`**（所有 L4 案例统一由 `cases/index.md` 收纳，受 `check_kb.py` 强制校验）。
 - **文件名规范**：全英文小写 `kebab-case`，禁止空格/中文/大写；`raw/` 与 `cases/` 加 `YYYY-MM-DD-` 前缀，`wiki/` 与 `playbooks/` 不加日期前缀。
 - **规模扩容**：文档总量接近 **120 篇** 时，为 `wiki/inference/`、`wiki/data-pipeline/`、`wiki/system/` 拆出二级 `index.md`（`scripts/check_kb.py` 原生支持递归校验）。

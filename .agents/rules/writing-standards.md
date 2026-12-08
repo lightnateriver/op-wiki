@@ -21,7 +21,7 @@ description: op-wiki 写作与质量约束：规定全栈 Frontmatter Schema、�
 | `chip` | 建议必填 | 单值或数组，标准化小写 `kebab-case`（如 `910b`, `910c`, `950`, `5090`, `h100`, `gb300`, `x86`, `arm64`, `kunpeng`, `grace`, `any`；新硬件可直接按小写规范新增） | 用于 `query_kb.py --chip` 精确筛卡 |
 | `interconnect` | 建议必填 | 单值或数组：`single-card`, `pcie`, `nvlink`, `nvl72`, `hccs`, `roce`, `ib`, `numa`, `any` | 决定多卡通信与 NUMA 访存边界 |
 | `bottleneck` | 建议必填 | 数组：`compute`, `memory-bw`, `cpu-bound`, `io-bound`, `comm`, `memory-cap`, `launch-bound`, `numa-remote`, `os-sched` | 针对的主导瓶颈类型 |
-| `model_arch` | 推理/数据建议必填 | 单值或数组：`dense`, `moe`, `vlm`, `diffusion`, `audio`, `data-only`, `any` | 适用的模型架构/数据形态 |
+| `model_arch` | 推理/数据建议必填；**`wiki/hardware/` 禁止填写** | 单值或数组：`dense`, `moe`, `vlm`, `diffusion`, `audio`, `data-only`, `any` | 适用的模型架构/数据形态（硬件卡受 `check_kb.py` 强制禁用） |
 | `hardware` | L1–L4 必填 | 字符串（如 `"8x 910B3 (64G, HCCS) + 2x Kunpeng"`） | 给人看的具体硬件规格细节 |
 | `stack` | L1–L4 必填 | 字符串（如 `"vLLM-Ascend 0.x + CANN 8.x"` 或 `"vLLM 0.x + CUDA 12.x"`） | 适用的框架与底层驱动/工具链版本 |
 | `os_env` | 偏 OS/CPU/内存优化必填 | 字符串（如 `"Linux 5.15 / EulerOS / cgroup v2 / 64KB page"`） | 适用的内核、发行版或容器环境 |
@@ -46,7 +46,7 @@ description: op-wiki 写作与质量约束：规定全栈 Frontmatter Schema、�
 ### L1–L3 优化技术文档必写块
 1. **一句话结论**（附硬件/负载前提）；
 2. **适用前提（When to use）**；
-3. **多硬件差异与适配矩阵（Hardware Matrix）**（按需区分 NVIDIA GPU、Ascend NPU 及 Host CPU/OS 差异）；
+3. **多硬件差异与适配矩阵（Hardware Matrix）**（按需区分 NVIDIA GPU、Ascend NPU 及 Host CPU/OS 差异；**同一芯片已有行时必须就地合并补充，禁止追加重复行**）；
 4. **何时别用与无收益场景（When NOT to use / No-Gain）**（**强制校验**，区分「无明显收益场景」与「负优化与副作用」）；
 5. **验证方式与观测指标（How to verify）**。
 
@@ -74,4 +74,4 @@ description: op-wiki 写作与质量约束：规定全栈 Frontmatter Schema、�
 1. **严防伪归因**：只有**单变量控制**或**直接 Profiler 证据**才能在 `wiki/` 标 `status: verified`，且受 `scripts/check_kb.py` 强制校验溯源链接；未单独拆测的联合改动只能留在 `cases/` 并标 `联合改动`。
 2. **严格脱敏**：严禁向仓库任何目录写入 API Key/Token、内网 IP/域名、主机名、SSH 配置、私有绝对路径、内部项目代号、未公开数据样本或私有业务源码；模型与负载一律泛化描述。
 3. **成组指标与篇幅控制**：推理看「延迟 + 吞吐 + 显存 + 精度」，数据管线看「`data_time` P50/P99 + CPU + 内存/`/dev/shm` + 多卡扩展」，Host/OS 看「延迟尾抖 + 带宽 + 资源水位」；单篇 `wiki/` 建议 **60–220 行**，防 Context Rot。
-4. **冲突消解与过时淘汰**：矛盾结论必须拆清硬件/版本/负载分界；过期技巧改 `status: deprecated` 并在顶部注明原因与替代链接，保留文件防重踩坑。
+4. **增量合并、显式分母、冲突消解与过时淘汰**：修改既有文档前必须**全文通读**，严禁删除或覆写其他轮次已验证的场景边界与 `sources`；所有增减幅百分比必须显式标注对比基准分母；矛盾结论必须拆清硬件/版本/负载的「条件 A vs 条件 B」场景分界共存；过期技巧改 `status: deprecated` 并在顶部注明原因与替代链接，保留文件防重踩坑。

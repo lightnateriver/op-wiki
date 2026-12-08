@@ -2,6 +2,7 @@
 
 > 每次执行 `kb-harvest`、`kb-ingest`、`kb-lint` 或手动重大重构后，在顶部按倒序追加一行记录。
 
+- **2026-12-08** `[upgrade]` 结合前 5 轮实战收割与合并经验升级治理与门禁至 `v1.1`：定型「隔离临时 worktree 推 `harvest/*` 分支 → 审阅归并进 `main`」两段式协作流；在 `README.md` 升级新版万能收割 Prompt 并配齐「分支审阅与合入 Prompt」；在 `scripts/check_kb.py` 新增 3 条确定性硬门禁（硬件卡禁用 `model_arch`、根 `index.md` 禁直挂单篇 `cases/`、全库禁止残留 Git 冲突标记）；同步对齐 `AGENTS.md`、`.agents/skills/kb-harvest/SKILL.md` 及 `.agents/rules/` 的增量合并不覆盖、矩阵同芯片去重与显式分母规范。
 - **2026-12-08** `[reconcile]` 合并 `harvest/2026-12-08-cpu-video-qc-pipeline` 并完成 5 处整合：去除 `cpu-x86-xeon-8378c.md` 多余 `model_arch` 与其余硬件卡对齐；打通 `ray-data-scheduling-and-backpressure.md` ↔ `cpu-video-qc-slot-scheduling.md` 双向互链；在 `video-decode-nvdec-hybrid-and-nonref-skip.md` 补齐 `xeon-8378c` 标签、调整矩阵排序并补正文第 6 条 CPU VP9 复用机制；合并 `data-pipeline-triage.md` 两条同类计时口径误判，并向 `host-os-triage.md` 反哺容器账面内存假阳性阻塞与 `tmpfs` 扣减陷阱。
 - **2026-12-08** `[harvest]` 新增 x86 CPU 视频质检多步消融、Xeon Platinum 8378C Worker 档案与 CPU 槽位调度页。反哺 VP9 窗口 CPU 收益及整批边界、AV1 顺序复用和 C++ 特征无收益、子任务全局插队与编码排空、续跑重复下载及部署失败。补充数据管线 L0 分流，未拆测收益留在案例。
 - **2026-12-08** `[reconcile]` 合并 `harvest/2026-12-08-rtx5090-av-pipeline` 并完成 5 处同类整合：将重复的两张 264-vCPU x86 卡合并为统一的 `wiki/hardware/cpu-x86-intel-f6m173.md`（删 `cpu-x86-generic.md` 并去 `model_arch` 限制）；解开 `video-decode-nvdec-hybrid-and-nonref-skip.md` 冲突并收拢 3 行 5090 硬件矩阵为 1 行、合并单路解码锁 `1` 线程与并发 `16→32` 拐点；将 5090 语音共卡 OOM 退避归位至 `nvidia-5090.md` 第 2 节显存专区；补齐 `playbooks/host-os-triage.md` PRoot/延迟导入路由并清理 `index.md` 冗余条目。
