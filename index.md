@@ -20,7 +20,7 @@
 
 | 硬件档案卡 | 类别 | `chip` 标签 | 互联重点 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE | `seed` |
+| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限） | `verified` |
 | [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE | `seed` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
@@ -45,6 +45,7 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
+- [Ascend NPU 序列并行量化 All-to-All 流水、异步队列限流与显存治理](wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) — `verified` · `chip: 910b, arm64` · Scale 尾部打包消 2,000 次 A2A、`(2,3,2)` 三段流水、SDMA vs AIV、静态池 `lag=0` / 回退 `lag>=1` 防双池 OOM、LRU 池与按序列分级常驻、纯 CPU 噪声重叠（含次流争抢 `12.4×` 与 `O`-INT8 无收益反例）。
 - [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟。
 - [扩散链路的容量边界、条件缓存与测量归因](wiki/inference/diffusion-capacity-and-measurement.md) — `verified`限指定单变量/Profiler证据 · `chip: 5090, 910b` · SP前OOM、FP16存储、组件/整网分母、真实累加策略和请求排空；联合配方只留L4。
 - [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86, intel-f6m173` · vLLM 常驻服务启动期健康检查（热态检查 `10.8→0.03 s`）、分区编码缓存清理、编译缓存同键漂移、`batch_invariant` 权衡与低余量 OOM 退避反例。
@@ -58,6 +59,7 @@
 ## L3 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝）
 
 ### 推理优化（Inference · L3）
+- [Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) — `verified` · `chip: 910b` · 双模式 8b/7b INT8-PV + K-4096 尺度共享、任意尾块 `0..4095` 魔数掩码与 `<=262K` 全形状泛化、Ascend C UB 错位/`PIPE_V` 投毒单测法（含 128 KB `L0C` 交错 `+39.4%`、融合 QKV `-2.4%` 与非关键路径反例）。
 - [混合 GDN/Attention 推理的 ReplaySSM Decode 与 launch 形状](wiki/inference/gpu-gdn-replayssm-decode.md) — `verified` · `chip: gb300` · 窗口对齐、稳态与排空热点、小 batch launch 精度回滚。
 - [扩散模型packed通信对齐与分片输出](wiki/inference/diffusion-packed-communication-and-sharded-output.md) — `verified`限5090指定范围；910B迁移为`hypothesis` · 字节对齐同机A/B、局部预测后聚合、CTA/FP8小块归约无收益边界。
 - [Blackwell 精度路径选择、VLM 量化离群保护与无损 BF16 优化](wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) — `verified` · `chip: 5090, gb300` · `sm_120` BF16/FP16-acc16/FP8/MXFP8 算力实测、VLM 激活离群保护、5090 扩散同精度边界与 GB300 选择性 NVFP4 / E4M3 KV 精度回滚。
@@ -65,7 +67,7 @@
 
 ### 数据管线优化（Data Pipeline · L3）
 - [混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA](wiki/data-pipeline/video-decode-nvdec-hybrid-and-nonref-skip.md) — `verified` · `chip: 5090, x86, intel-f6m173, xeon-8378c, iris-xe` · 5090 NVDEC `K=8` 拐点与 89/100 源像素验收、CUVID 异步 4 槽环与 `40` 槽池、纯 PyAV 头探针、短轨迹单路锁 `1` 线程（`4×`）与预处理 `16` 路拐点、CPU 软解 VP9 窗口复用（`-17.4%` CPU 与 AV1/C++ 反例）及多槽 Pinned Ring。
-- [视频重编码的编码器、码控、软硬编边界与 x264 档位选择](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86, iris-xe` · CPU 软编 H.264 vs GPU NVENC 场景分界（8×5090 默认整机 8 路 / 解锁 24 路）、严守分母与归因的 x264 CRF 扫描（`veryfast/CRF20` `-23.7%`）、隐式色彩范围转换回滚与 QSV 跨平台反例。
+- [视频重编码的编码器、码控、软硬编边界与 x264 档位选择](wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) — `verified` · `chip: 5090, x86, iris-xe, arm64` · CPU 软编 H.264 vs GPU NVENC 场景分界（8×5090 默认整机 8 路 / 解锁 24 路）、严守分母与归因的 x264 CRF 扫描（离线 `veryfast/CRF20` `-23.7%` vs ARM64 在线生成 4 槽 Pinned Ring + `ultrafast/CRF18` `slot_wait 78 µs`）、隐式色彩范围转换回滚与 QSV 跨平台反例。
 
 ---
 

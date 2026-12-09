@@ -8,13 +8,15 @@ interconnect: any
 bottleneck: [compute, memory-bw, launch-bound, comm, memory-cap, cpu-bound, numa-remote, os-sched]
 status: seed
 updated: 2026-12-09
-tags: [playbook, triage, inference, llm-serving]
+tags: [playbook, triage, inference, llm-serving, ascend, npu]
 sources:
   - cases/2026-12-08-gb300-caption-serving-ablation.md
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
   - cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md
+  - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
+  - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -43,6 +45,9 @@ sources:
 | **显存 OOM、频繁 Preemption，或整卡显存尚有 20+ GiB 空闲却突发 5–26 s 单步尖刺** | 检查 `torch.cuda.memory_stats()["num_alloc_retries"]`、单进程 `per_process_memory_fraction`、KV 分配比例与 CUDA Graph 显存 | **显存容量受限（Memory-cap）** 或 **过紧的进程级显存配额 / 变长高水位碎片触发 `CUDACachingAllocator` 重试风暴** | **L2/L3**：条件 A（多进程共卡如 5090）优先调宽 `memory_fraction` 至 `retries==0` 并释放中间张量（详见 [NVIDIA RTX 5090 档案](../wiki/hardware/nvidia-5090.md)）；条件 B（变长高水位训练如 GB300 FSDP2）开启 `PYTORCH_ALLOC_CONF=expandable_segments:True` 并核查激活保留（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md)）；单服务场景再做 KV/权重量化与捕获档位收敛 |
 | **消费级 Blackwell（如 RTX 5090）切 FP16 或 8-bit 量化后端到端几乎无提速** | 确认是否开启 `allow_fp16_accumulation=True`、是否触发 SM90 专属路径报错，以及 VLM 推理是否被同机 NVDEC/NVENC/CPU 掩盖 | **默认 FP16 走 FP32 累加** 或 **多阶段管线已非计算瓶颈（量化收益被重叠稀释）** | **L3**：先做满无损 BF16 优化，再按 [Blackwell 精度与 VLM 量化权衡](../wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) 评估端到端增量与精度代价 |
 | **增大客户端 C 后吞吐停滞，或同一请求的完整 decode 变长** | 对照实际活跃 decode batch、Worker 首/末 token、API 输出队列、前缀命中和 KV 抢占 | **供给、共享计算、排空或 KV 容量**，从对应阶段归因 | **L2**：先隔离请求补队，再在共享与零命中下分别扫并发/显存。参见 [HTTP 准入与 Graph](../wiki/inference/serving-admission-prefix-and-cuda-graph.md) |
+| **昇腾 NPU 开 `TASK_QUEUE_ENABLE=2` 后特定形状显存暴涨 `+6–15 GiB` 并跨请求 OOM + `SIGABRT`** | 对比 `torch.npu.max_memory_reserved()` 与 `npu-smi` 物理 HBM，检查是否向动态分配回退路径透传了 `lag=0` 无同步发射或通信缓冲池无限缓存多形状 | **异步队列堆积撑爆 PyTorch 缓存池、饿死底层 `NPUWorkspaceAllocator`（`memory-cap`）** | **L2**：仅静态池快路径用 `lag=0`，动态回退强制 `lag>=1`；多形状池加 LRU 上限；超长负载分级卸载文本编码器。见 [NPU SP 队列限流与显存治理](../wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) |
+| **单卡微基准算子显著提速（如 `1.26×`），或单卡开次流并发另一模块后，端到端无收益甚至反慢** | 在 `msprof`/`nsys` 跨卡时间轴看该核是否落入通信阴影，以及同卡 AI Core/SM 是否已被主任务打满 | **非关键路径优化被通信掩盖** 或 **单卡满载次流硬件核争抢（实测 910B3 AudioDecode 慢 `12.4×`）** | **L2/L3**：先定位跨卡关键路径再改核；满载卡优先重叠纯 Host CPU 线程而非再启设备次流。见 [910B 屋顶线与反例](../cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md) |
+| **昇腾自定义量化核零报错零 NaN 但小块/异形静默出乱码，或换形状后 75% 用例回退慢路径** | 用真实 shape + `±40.0` 尾部 padding 投毒单测扫 `wl=0..4095`、`sb=8/16/32` 与 `S1!=S2`；核对 `copy_ubuf_to_ubuf` 后是否缺 `pipe_barrier(PIPE_V)` 及尾块 padding `scOrig` 清零 | **Ascend C UB 流水线缺栅栏竞态 / K-Group 尾块尺度污染 / 形状准入过严回退慢路径** | **L3**：先过投毒单测再进整网，并用魔数尾掩码解锁全形状快路径。见 [910B INT8-PV 与 Ascend C 算子开发](../wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) |
 
 ## 2. 二分排查步骤
 
@@ -68,6 +73,7 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 - **忽略 Prefix Cache 命中导致的测试失真**：压测重复 Prompt 若未区分冷/热缓存，会把 Prefill 延迟测得虚低。
 - **凭孤立 GEMM 微基准盲上低精度量化**：在多引擎流水重叠的异构管线（如 SM + NVDEC + NVENC + CPU 并跑）中，即便 MXFP8 孤立算力达 BF16 的 `2.64×`，端到端增益也可能 `< 2%` 却把精度误差放大数倍；务必先做同口径端到端单变量 A/B。
 - **把 CUDA trace 多流累计通信时间直接相加当成暴露等待，或无视 Amdahl 上限 $1/(1-f)$ 优化微占比算子**：在 8 卡 NVLink FSDP2 实测中，异步重叠良好的 `all-gather` 经全块保留权重反而无收益/变慢（`−3.84%` / `−17.56%`），微占比的 MoE 窄键 `uint8` 稳定路由排序亦难在整步兑现收益；必须按单卡独占时间排序并以完整步同卡配对裁决（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) 与 [8×GB300 训练消融](../cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md)）。
+- **在非关键路径微核或满载卡次流上硬压耗时，或未对照纯 BF16 基准误判量化掉点**：昇腾 910B3 实证非关键路径 `unpack_vq` 提速 `1.26×` 端到端反 `+0.012 s`、满载卡次流并发 Audio/Video VAE 致 Audio 慢 `12.4×`；评估扩散量化精度时应同时对照纯 BF16 参考（避免把原 W8A8/INT8-QK 基线已有偏移误算成新算子退化）。
 
 ## 4. 扩散音视频分支：先判条件、DiT、解码和交付边界
 

@@ -11,10 +11,12 @@ hardware: "4/8x RTX 5090；4/8x Ascend 910B，具体子型号见正文"
 stack: "CUDA侧 PyTorch 2.12.0+cu130 / Triton 3.7 / SageAttention 2.2；NPU侧 torch-npu 2.10.0.post4 / CANN 9.1"
 os_env: "Linux；内核、容器与Host型号不作跨环境推断"
 status: verified
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - raw/2026-12-08-diffusion-evidence-register.json
+  - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
+  - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
 ---
 
 # 扩散链路的容量边界、条件缓存与测量归因
@@ -34,7 +36,7 @@ sources:
 | 芯片 | 已有证据 | 适用范围与No-Gain边界 |
 |---|---|---|
 | `5090` | 32GB容量下视觉SP前OOM现场；组件并行数值/单步诊断；同精度GEMM逐层检查 | 单图/五图与9张极端纵图不是同容量；局部打包/选型快而整步不足1%；重叠需额外峰值预算 |
-| `910b` | 910B1共享FP16存储配对、910B3三VAE组件与VC组合的不同证据 | B1/B2/B3标签必须独立；旧阶段清理下35项完成不认证新请求末清理策略；50步2K Veda单样本无稳定E2E收益、Spark同queue回退，详见下文；CUDA算法结论不迁移 |
+| `910b` | 910B1共享FP16存储配对、910B3三VAE组件/VC组合与40组全形状压力矩阵实证 | B1/B2/B3标签必须独立；旧阶段清理下35项完成不认证新请求末清理策略；50步2K Veda单样本无稳定E2E收益、Spark同queue回退，详见下文；910B3下须区分`TASK_QUEUE_ENABLE=2`静态池`lag=0`与动态回退`lag>=1`防`NPUWorkspaceAllocator` OOM，常规负载（`<=146K`）全常驻而超长满载（`146K–234K`）卸载大文本编码器，超`262,144` tokens触发UB回退（详见[NPU SP队列与显存治理](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)）；CUDA算法结论不迁移 |
 
 ## 单变量与Profiler证据
 
@@ -88,6 +90,6 @@ CPU master、锁页副本是Host预算；H2D变快不保证进程PSS同步降低
 
 ## 来源与关联
 
-- [完整案例、四桶和数据来源](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)：S06/S12/S14/R21–R25/R35/R46。
-- [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)；[常驻语音解码与低余量 OOM 退避](resident-decoding-and-batch-stability.md)。
+- [完整案例、四桶和数据来源](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)：S06/S12/S14/R21–R25/R35/R46；以及 910B3 全形状消融 [8×910B3 全链路消融](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md)。
+- [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[NPU SP 队列限流与显存治理](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)；[常驻语音解码与低余量 OOM 退避](resident-decoding-and-batch-stability.md)。
 - [推理L0](../../playbooks/inference-triage.md)；[Host L0](../../playbooks/host-os-triage.md)；[5090硬件](../hardware/nvidia-5090.md)；[910B硬件](../hardware/ascend-910b.md)。

@@ -15,6 +15,7 @@ sources:
   - cases/2026-12-08-cpu-video-qc-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
   - cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md
+  - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
 ---
 
 # Host CPU、内存、NUMA 与操作系统瓶颈排查决策树
@@ -38,6 +39,7 @@ sources:
 | **高并发子进程解码/准备慢，但常驻 GPU 模型服务耗时正常、首末请求派发跨度暴涨** | 对比模型服务耗时与首末请求派发跨度；检查是否运行在 **PRoot / 兼容层** 下、是否由解析子进程反复 `import torch/transformers`、及 cgroup v1/v2 真实配额 | **兼容层系统调用跟踪放大（PRoot）** 或 **轻量解析进程误加载重型推理框架（`os-sched` / `cpu-bound`）** | 保留 GPU 模型不变、将高并发 CPU 准备切至原生进程（实测 `27.48 → 8.52 s`）；轻量文本解析延迟导入框架（`25.6 → 0.2 s`）；详见 [本地运行时与原生 CPU 准备](../wiki/system/os-local-runtime-and-native-preprocessing.md) 与 [Intel x86_64 平台档案](../wiki/hardware/cpu-x86-intel-f6m173.md) |
 | **切换低精度权重后服务在 READY 前报形状错，或前后置对照只在共享环境异常** | 核对编译图是否重用旧布局，查询目标设备计算进程及平台分配，核对首末请求和进程时间线 | **编译缓存污染、启动资源冲突，或对照计时边界不明** | 先隔离编译产物；再查实际共卡重叠，证据不完整则用相同配置同卡重跑 |
 | **变长多模态训练（高显存水位）全部更新未硬 OOM，但单步暴慢近一个数量级、MFU 跌至 `< 5%`** | 逐卡核查 `torch.cuda.memory_stats()["num_alloc_retries"]`、分配重试告警及首次更新后活张量态 `memory_snapshot()` 的 `is_expandable` 段数 | **变长轨迹下默认 `CUDACachingAllocator` 固定段池碎片化重试风暴（`memory-cap`）** | 合并设置 `PYTORCH_ALLOC_CONF=expandable_segments:True` 验证全卡 `retries=0`（20B 实测 `3.96%→33.35%`）；若仍 OOM 优先取消高膨胀 MoE 专家激活保留（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) 与 [GB300 档案](../wiki/hardware/nvidia-gb300.md)） |
+| **ARM64 宿主机在线生成视频尾段 MP4 封装卡顿，或高并发 Host 准备慢于设备计算** | 检查异步封装环形缓冲槽位数与 `slot_wait`（2 槽易反压阻塞 D2H/解码）、`libx264` 预设与纯 CPU 预处理是否串行执行 | **Pinned 环形缓冲槽位过少引发背压 / Host 串行读盘与噪声采样未与设备窗口重叠（`cpu-bound`）** | 扩至 4 槽 Pinned Ring（实测 `slot_wait 0.33 s → 78–89 µs`）配 `ultrafast/CRF 18`；将多图解码与严格顺序 RNG 预采样放到纯 CPU 线程重叠（零设备争抢）。见 [x264 档位选择](../wiki/data-pipeline/video-encode-codec-and-x264-pareto.md) 与 [NPU SP 重叠与显存治理](../wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) |
 
 ## 2. 二分排查步骤
 
@@ -72,7 +74,7 @@ sources:
 2. **请求后内存升高** → 等编码/封装/哈希排空，对同shape、同表和同阶段比较；切换表/首次形状触达单列，检查model/master身份与load次数，避免把合法常驻缓冲认作泄露。
 3. **RSS/PSS变化与allocated不一致** → 区分page cache、CPU master、锁页副本、fork共享页比例；单rank PSS上升不必然是私有物理内存增长。记录整组PSS和采样非原子性，短矩阵不下长期无泄露结论。
 4. **多stream后高水位升高** → 即使一支稍后offload，先前两个模型/工作区重叠仍构成峰值；为并发预留Host/显存，先比较串行同shape再决定启用，未测NUMA/cgroup原因不得臆测。
-5. **parent或wrapper退出但卡未释放** → 核对完整子进程树、八rank、编码器子进程及CPU master/PSS；无RSS zombie与真正持有内存的活进程分开。外部任务占用时不强求全机归零，更不清他人进程。
+5. **parent或wrapper退出但卡未释放** → 核对完整子进程树、八rank、编码器子进程及CPU master/PSS；无RSS zombie与真正持有内存的活进程分开。外部任务占用时不强求全机归零，更不清他人进程；共享宿主机若遇外部容器发送 `SIGTERM` 中断长时压测，须如实标明中断点与步级数据，严禁拼凑或混入稳态端到端中位数。
 6. **采样无异常但仍OOM** → 10秒HBM/RSS或30秒PSS可能遗漏瞬时申请；以allocator高水位和首异常rank/阶段/申请量补证。使用已有单实例采样，不为每case另起监控或反复重载同模型。
 
 上述条目为内存与生命周期观测方法，不替代 Host NUMA、cgroup、PRoot 或 OS 调参消融；原有相关规则保持。证据与例外见[扩散容量与测量](../wiki/inference/diffusion-capacity-and-measurement.md)及[总案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
