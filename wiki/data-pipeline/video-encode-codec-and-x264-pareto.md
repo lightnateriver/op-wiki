@@ -3,19 +3,20 @@ title: "视频重编码的编码器、码控、软硬编边界与 x264 档位选
 domain: data-pipeline
 granularity: L3
 accelerator: [cpu, gpu]
-chip: [5090, x86, iris-xe]
+chip: [5090, x86, iris-xe, arm64]
 interconnect: [single-card, pcie]
 bottleneck: [cpu-bound, io-bound, compute]
 model_arch: data-only
-hardware: "Linux x86_64 Host + 1x/8x RTX 5090（单卡 3 NVENC，默认驱动 8 卡整机限 8 路）；跨平台旁证为 Windows x86_64 + Intel Iris Xe"
-stack: "FFmpeg 7.0.2 / n8.1.3 系列，libx264/libx265、NVENC、VMAF v0.6.1；QSV 旁证的 FFmpeg 版本未归档"
-os_env: "Linux x86_64；QSV 为 Windows x86_64。具体内核与 NUMA 参数未确认"
+hardware: "Linux x86_64 Host + 1x/8x RTX 5090（单卡 3 NVENC，默认驱动 8 卡整机限 8 路）；ARM64 Linux Host（配 8x Ascend 910B3 在线生成封装）；跨平台旁证为 Windows x86_64 + Intel Iris Xe"
+stack: "FFmpeg 7.0.2 / n8.1.3 系列，PyAV / libx264 / libx265、NVENC、VMAF v0.6.1；QSV 旁证的 FFmpeg 版本未归档"
+os_env: "Linux x86_64 / Linux aarch64；QSV 为 Windows x86_64。具体内核与 NUMA 参数未确认"
 status: verified
-updated: 2026-12-08
-tags: [video-encode, h264, h265, nvenc, libx264, libx265, crf, preset, vmaf, psnr, 5090, qsv]
+updated: 2026-12-09
+tags: [video-encode, h264, h265, nvenc, libx264, libx265, crf, preset, vmaf, psnr, 5090, qsv, arm64]
 sources:
   - cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
+  - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
 ---
 
 # 视频重编码的编码器、码控、软硬编边界与 x264 档位选择
@@ -44,7 +45,8 @@ sources:
 | Linux x86_64 CPU (`x86`) | 单线程 `libx264`，~2 s 闭合 GOP、0 B 帧，20 条混合分辨率 SDR，固定 `veryfast` 扫 CRF `18/20/22` | `verified`（同 preset 改 CRF / 固定 CRF 改 preset） | `CRF 20` 省 `-23.7%` MP4、FPS 接近；`CRF 22` 省 `-41.7%`（`P5<90` 增至 `4/20`）；`superfast/CRF22`（联合改动）`1.66×` FPS 且 `-4.8%` 体积 | 固定 `CRF 18` 下 `fast`/`medium` 反慢 `1.9×–2.4×` 且体积大 `+4.4%–5.0%`；单切 `superfast` 不调 CRF 体积暴涨 `+69.5%` |
 | RTX 5090 + Linux x86_64 (`5090 / x86`) | 独立编码四路对照中 NVENC `p1/hq` VBR 设 2 路测试并发；同机 8 卡满载管线解锁后跑 6 路/卡 NVENC | `verified`（同机卸载） / `hypothesis`（4K 路由阈值） | 8 卡 CPU 饱和管线卸载 + 8-slot pinned ring 提速 `4.3×`；2 条 4K 近 60 fps 硬编速度占优（待同轮扩样复测） | 默认消费卡驱动 8 卡整机限 8 路 NVENC（开满 24 路需特定解锁）；四路对照中 CPU 与 NVENC 计时含不同轮次并发负载，不可直接替代同轮压测 |
 | Intel Iris Xe + Windows (`iris-xe`) | FFmpeg QSV 跨平台旁证，校验 PTS、帧序与 profile | `hypothesis` | 86 源、83,445 帧子集像素一致 | 跨 OS 与有效样本覆盖不同，不可作 Linux 同机对照；出现重复 PTS 与 High10 参数解析失败 |
-| 其他 GPU / ARM64 (`h100 / gb300 / arm64`) | 匹配硬件、OS、编码器版本、画质目标与并发后重测 | `hypothesis` | 速度和码率排序待实测（部分计算卡无 NVENC，需查 SKU） | 禁止直接照搬 x86 FPS 或 5090 会话限制 |
+| ARM64 Linux Host (`arm64`) | 在线生成式视频（`1344×768@24fps`, 124 帧）PyAV `libx264` 异步封装 + 4 槽 Pinned Ring | `verified`（单变量 `preset/CRF` 与环形缓冲） | 2→4 槽 Pinned Ring 压 `slot_wait 0.33 s → 78–89 µs`；`fast/CRF10 → ultrafast/CRF18` 累计省 `~0.41 s`（其中 `CRF 10→18` 降编码 flush `-64 ms`、体积 `25.0→8.8 MB` 降 **`-64.5%`**；相对 `fast/CRF10` 的 `13.0 MB` 降 **`-30%`**），同视频自比 PSNR `44.30–44.33 dB`（相对纯 BF16 仅 `-0.03 dB`） | **场景分界**：离线重编码压体积优先 `veryfast/CRF 20`（条件 A）；在线生成尾段低延迟交付优先 `ultrafast/CRF 18`（条件 B，但仅在 `ultrafast` 下调至 `CRF 18` 避免 `CRF 10` 体积暴涨 `2.8×`） |
+| 其他 GPU (`h100 / gb300`) | 匹配硬件、OS、编码器版本、画质目标与并发后重测 | `hypothesis` | 速度和码率排序待实测（部分计算卡无 NVENC，需查 SKU） | 禁止直接照搬 x86 FPS 或 5090 会话限制 |
 
 ## 核心机制与公平评测顺序
 1. **冻结参考与锁定色彩语义**：固定输入画面、原生 PTS 与色彩标记，严禁未计划的自动色彩范围转换；对参考帧做缓存前后哈希与 PTS 检查。
@@ -78,4 +80,4 @@ sources:
 - 关联硬件卡：[NVIDIA RTX 5090](../hardware/nvidia-5090.md) · [Intel x86_64 264 vCPU Host](../hardware/cpu-x86-intel-f6m173.md) · [Intel Iris Xe](../hardware/intel-iris-xe.md)
 - 关联解码与 DMA 页：[混合视频解码（NVDEC/CPU）、异步 CUVID、H.265 跳帧与非阻塞 NVENC DMA](video-decode-nvdec-hybrid-and-nonref-skip.md)
 - L0 排查树：[数据管线饥饿排查决策树](../../playbooks/data-pipeline-triage.md)
-- 实证案例：[RTX 5090 视频编解码选型与 x264 Preset/CRF 消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) · [8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md)
+- 实证案例：[RTX 5090 视频编解码选型与 x264 Preset/CRF 消融复盘](../../cases/2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) · [8×RTX 5090 视频转码与 2B 级 VLM 向量化管线多步消融复盘](../../cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md) · [8×Ascend 910B3 多模态音视频扩散推理全链路消融与全形状泛化复盘](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md)

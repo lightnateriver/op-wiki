@@ -11,10 +11,12 @@ hardware: "4/8x RTX 5090；4/8x Ascend 910B，具体子型号见正文"
 stack: "CUDA侧 PyTorch 2.12.0+cu130 / Triton 3.7 / SageAttention 2.2；NPU侧 torch-npu 2.10.0.post4 / CANN 9.1"
 os_env: "Linux；内核、容器与Host型号不作跨环境推断"
 status: verified
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - raw/2026-12-08-diffusion-evidence-register.json
+  - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
+  - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
 ---
 
 # 扩散模型 packed 通信对齐与分片输出
@@ -34,7 +36,7 @@ sources:
 | 芯片 | 实现/状态 | 已测范围与边界 |
 |---|---|---|
 | `5090` | peer字节Align16、局部FP32预测后聚合；`verified`限下文 | 同机T2VA5秒完整请求；输出头单/五图六形状微基准；TP小块量化归约、CTA/stream调优反例见下文 |
-| `910b` | 原HCCL/SP协议保留；迁移为`hypothesis` | 未验证同一FP8 wire ABI或SAP消融，不把CUDA收益套给NPU；已有INT8融合组合只登记案例 |
+| `910b` | 5090 CUDA FP8 wire 迁移为 `hypothesis`；910B3 HCCS 原生 QuantA2A 方案另见 [NPU SP 量化通信页](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)（`verified`） | 未验证同一FP8 wire ABI或SAP消融，不把CUDA收益套给NPU；910B3 HCCS 实证 Scale 尾部打包砍 2,000 次小 A2A + `(2,3,2)` 三段流水有效，而 `O` 输出 INT8 压缩仅省 `-0.025 s`（非线速瓶颈） |
 
 ## 验证过的机制与显式分母
 
@@ -82,5 +84,5 @@ T2VA5秒每peer QKV包5,648,940字节，I2VA5秒5,944,752字节；后者已为16
 
 ## 来源与关联
 
-- [多模态扩散总案例及所有失败/分母](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，证据S01/S03/S11/R26/R27/R41。
-- [容量与测量](diffusion-capacity-and-measurement.md)；[5090](../hardware/nvidia-5090.md)；[910B](../hardware/ascend-910b.md)。
+- [多模态扩散总案例及所有失败/分母](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，证据S01/S03/S11/R26/R27/R41；以及 [8×910B3 全链路消融](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md)。
+- [容量与测量](diffusion-capacity-and-measurement.md)；[NPU SP 量化 All-to-All 流水](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)；[5090](../hardware/nvidia-5090.md)；[910B](../hardware/ascend-910b.md)。
