@@ -7,13 +7,14 @@ chip: any
 interconnect: any
 bottleneck: [compute, memory-bw, launch-bound, comm, memory-cap, cpu-bound, numa-remote, os-sched]
 status: seed
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [playbook, triage, inference, llm-serving]
 sources:
   - cases/2026-12-08-gb300-caption-serving-ablation.md
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md
   - cases/2026-12-08-rtx5090-video-vlm-pipeline-ablation.md
+  - cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -39,7 +40,7 @@ sources:
 | **TPOT 正常，但 P99 剧烈抖动（尖刺）** | 对照时间轴看尖刺是否与大 Prefill、GC、KV Preemption 或 Host 限流/THP 重合 | **Prefill 抢占 Decode**、**KV 驱逐重算** 或 **Host OS 抖动（`os-sched`）** | **L2/L1**：Chunked Prefill、控制 `max_num_batched_tokens`、PD 分离；Host 抖动转查 [host-os-triage.md](host-os-triage.md) |
 | **多卡扩展效率差（TP=4/8 提速弱）** | 看 Nsight / msprof 中 NCCL / HCCL AllReduce 与 All2All 占比，并查拓扑 | **通信受限（Comm-bound）**（如 5090 纯 PCIe、跨节点或跨非直连拓扑） | **L1/L3**：核对 `wiki/hardware/` 对应芯片互联卡（优先 NVLink/NVL72/HCCS 域内 TP，纯 PCIe 优先 DP/量化单卡；单请求容量/时延受限的多模态扩散原生 SP 另见第 4 节与 [扩散 packed 通信与分片输出](../wiki/inference/diffusion-packed-communication-and-sharded-output.md)）、通信计算重叠 |
 | **吞吐上不去，KV Cache 远未打满** | 检查 `max_num_seqs`、请求到达并发、Tokenizer/API Server CPU | **上游供给/框架调度/CPU 预处理瓶颈** | **L2**：压测发压端、异步 Tokenizer/Detokenizer、多 Worker API 进程 |
-| **显存 OOM、频繁 Preemption，或整卡显存尚有 20+ GiB 空闲却突发 5–26 s 单步尖刺** | 检查 `torch.cuda.memory_stats()["num_alloc_retries"]`、单进程 `per_process_memory_fraction`、KV 分配比例与 CUDA Graph 显存 | **显存容量受限（Memory-cap）** 或 **过紧的进程级显存配额触发 `CUDACachingAllocator` 重试风暴** | **L2/L3**：多进程共卡优先调宽 `memory_fraction` 至 `retries==0` 并释放中间张量（详见 [NVIDIA RTX 5090 档案](../wiki/hardware/nvidia-5090.md)）；单服务场景再做 KV/权重量化与捕获档位收敛 |
+| **显存 OOM、频繁 Preemption，或整卡显存尚有 20+ GiB 空闲却突发 5–26 s 单步尖刺** | 检查 `torch.cuda.memory_stats()["num_alloc_retries"]`、单进程 `per_process_memory_fraction`、KV 分配比例与 CUDA Graph 显存 | **显存容量受限（Memory-cap）** 或 **过紧的进程级显存配额 / 变长高水位碎片触发 `CUDACachingAllocator` 重试风暴** | **L2/L3**：条件 A（多进程共卡如 5090）优先调宽 `memory_fraction` 至 `retries==0` 并释放中间张量（详见 [NVIDIA RTX 5090 档案](../wiki/hardware/nvidia-5090.md)）；条件 B（变长高水位训练如 GB300 FSDP2）开启 `PYTORCH_ALLOC_CONF=expandable_segments:True` 并核查激活保留（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md)）；单服务场景再做 KV/权重量化与捕获档位收敛 |
 | **消费级 Blackwell（如 RTX 5090）切 FP16 或 8-bit 量化后端到端几乎无提速** | 确认是否开启 `allow_fp16_accumulation=True`、是否触发 SM90 专属路径报错，以及 VLM 推理是否被同机 NVDEC/NVENC/CPU 掩盖 | **默认 FP16 走 FP32 累加** 或 **多阶段管线已非计算瓶颈（量化收益被重叠稀释）** | **L3**：先做满无损 BF16 优化，再按 [Blackwell 精度与 VLM 量化权衡](../wiki/inference/gpu-blackwell-precision-and-vlm-quant-tradeoffs.md) 评估端到端增量与精度代价 |
 | **增大客户端 C 后吞吐停滞，或同一请求的完整 decode 变长** | 对照实际活跃 decode batch、Worker 首/末 token、API 输出队列、前缀命中和 KV 抢占 | **供给、共享计算、排空或 KV 容量**，从对应阶段归因 | **L2**：先隔离请求补队，再在共享与零命中下分别扫并发/显存。参见 [HTTP 准入与 Graph](../wiki/inference/serving-admission-prefix-and-cuda-graph.md) |
 
@@ -66,6 +67,7 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 - **单并发测 TPOT 下结论**：低并发下最容易被 CPU launch 或权重读带宽主导，与高并发稳态瓶颈完全不同。
 - **忽略 Prefix Cache 命中导致的测试失真**：压测重复 Prompt 若未区分冷/热缓存，会把 Prefill 延迟测得虚低。
 - **凭孤立 GEMM 微基准盲上低精度量化**：在多引擎流水重叠的异构管线（如 SM + NVDEC + NVENC + CPU 并跑）中，即便 MXFP8 孤立算力达 BF16 的 `2.64×`，端到端增益也可能 `< 2%` 却把精度误差放大数倍；务必先做同口径端到端单变量 A/B。
+- **把 CUDA trace 多流累计通信时间直接相加当成暴露等待，或无视 Amdahl 上限 $1/(1-f)$ 优化微占比算子**：在 8 卡 NVLink FSDP2 实测中，异步重叠良好的 `all-gather` 经全块保留权重反而无收益/变慢（`−3.84%` / `−17.56%`），微占比的 MoE 窄键 `uint8` 稳定路由排序亦难在整步兑现收益；必须按单卡独占时间排序并以完整步同卡配对裁决（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) 与 [8×GB300 训练消融](../cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md)）。
 
 ## 4. 扩散音视频分支：先判条件、DiT、解码和交付边界
 

@@ -7,13 +7,14 @@ chip: [x86, arm64, kunpeng, grace, any]
 interconnect: [numa, pcie, any]
 bottleneck: [cpu-bound, numa-remote, os-sched, memory-cap, io-bound]
 status: seed
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [playbook, triage, cpu, memory, numa, linux, os]
 sources:
   - cases/2026-12-08-gb300-caption-serving-ablation.md
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-cpu-video-qc-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
+  - cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md
 ---
 
 # Host CPU、内存、NUMA 与操作系统瓶颈排查决策树
@@ -36,6 +37,7 @@ sources:
 | **纯 PCIe 多卡（如多卡 5090）或跨机通信带宽远低于理论值** | `lspci -vvv \| grep -i ACSCtl`、网卡中断亲和、IB/RoCE 与 `sysctl` 缓冲配置 | **PCIe ACS 绕行 CPU / 网卡与内核参数未调优（`comm`）** | 核查 BIOS/内核 PCIe ACS 设置、NIC 与加速卡同 NUMA 亲和、检查 NCCL/HCCL 日志是否 fallback |
 | **高并发子进程解码/准备慢，但常驻 GPU 模型服务耗时正常、首末请求派发跨度暴涨** | 对比模型服务耗时与首末请求派发跨度；检查是否运行在 **PRoot / 兼容层** 下、是否由解析子进程反复 `import torch/transformers`、及 cgroup v1/v2 真实配额 | **兼容层系统调用跟踪放大（PRoot）** 或 **轻量解析进程误加载重型推理框架（`os-sched` / `cpu-bound`）** | 保留 GPU 模型不变、将高并发 CPU 准备切至原生进程（实测 `27.48 → 8.52 s`）；轻量文本解析延迟导入框架（`25.6 → 0.2 s`）；详见 [本地运行时与原生 CPU 准备](../wiki/system/os-local-runtime-and-native-preprocessing.md) 与 [Intel x86_64 平台档案](../wiki/hardware/cpu-x86-intel-f6m173.md) |
 | **切换低精度权重后服务在 READY 前报形状错，或前后置对照只在共享环境异常** | 核对编译图是否重用旧布局，查询目标设备计算进程及平台分配，核对首末请求和进程时间线 | **编译缓存污染、启动资源冲突，或对照计时边界不明** | 先隔离编译产物；再查实际共卡重叠，证据不完整则用相同配置同卡重跑 |
+| **变长多模态训练（高显存水位）全部更新未硬 OOM，但单步暴慢近一个数量级、MFU 跌至 `< 5%`** | 逐卡核查 `torch.cuda.memory_stats()["num_alloc_retries"]`、分配重试告警及首次更新后活张量态 `memory_snapshot()` 的 `is_expandable` 段数 | **变长轨迹下默认 `CUDACachingAllocator` 固定段池碎片化重试风暴（`memory-cap`）** | 合并设置 `PYTORCH_ALLOC_CONF=expandable_segments:True` 验证全卡 `retries=0`（20B 实测 `3.96%→33.35%`）；若仍 OOM 优先取消高膨胀 MoE 专家激活保留（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) 与 [GB300 档案](../wiki/hardware/nvidia-gb300.md)） |
 
 ## 2. 二分排查步骤
 
@@ -62,6 +64,7 @@ sources:
 - **把 x86 的进程/线程数经验照搬到 ARM64（鲲鹏 / Grace）**：ARM64 常具有更多物理核与更多 NUMA 节点，但单核频率与页大小（如 64KB）特征不同，需重新标定每 NUMA 节点的 worker 配比。
 - **忽略多卡之间的 Host 资源共享**：即使 GPU/NPU 算力完全独立，8 个推理/训练进程仍共享同一套宿主机内存带宽、Page Cache 与 PCIe Root。
 - **混淆任务账面内存预留与容器真实 cgroup 工作集，或忽略 `tmpfs` 扣减容器内存**：实测曾出现 184 个任务就绪、容器实际工作集仅 `31 GiB`（预算 `88 GiB`），却因共享阶段重复估算导致账面仅余 `0.46 GiB` 阻塞 `97%` 空槽；同时 `tmpfs` 暂存实占会直接计入容器 cgroup 内存限额（详见 [CPU 槽位调度与准入诊断](../wiki/data-pipeline/cpu-video-qc-slot-scheduling.md) 与 [Xeon 8378C 档案](../wiki/hardware/cpu-x86-xeon-8378c.md)）。
+- **只看训练未报 fatal OOM 就放过显存分配重试，或忽略新分配冷首轮与在线 Tokenizer 漂移**：高显存水位下变长输入可让 `CUDACachingAllocator` 陷入无报错但降速一个数量级的重试风暴，必须逐卡核对 `num_alloc_retries` 与 `is_expandable`；此外，多节点配对须排除新分配冷首轮及窗口内 profiler/路由捕获步，跨实现在线文本编码须锁定 `tokenizer.json` SHA-256 防止 HF processor 版本引入逐条 token 数漂移（详见 [8×GB300 FSDP2 训练消融](../cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md)）。
 
 ## 4. 常驻多模态模型：Host 与设备内存的二分
 

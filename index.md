@@ -28,7 +28,7 @@
 | [Intel Xeon Platinum 8378C 容器 Worker 约束档案](wiki/hardware/cpu-x86-xeon-8378c.md) | CPU | `x86`, `xeon-8378c` | 单 Worker 60 vCPU / 110 GiB 容器实测，物理 NUMA 待测 | `seed` |
 | [Intel Iris Xe QSV 媒体路径](wiki/hardware/intel-iris-xe.md) | GPU | `iris-xe` | 核显单设备，Windows | `seed` |
 | [NVIDIA H100 硬件约束档案](wiki/hardware/nvidia-h100.md) | GPU | `h100` | NVLink 4.0 / PCIe / IB | `seed` |
-| [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB，已补单卡低精度与 KV 实测约束 | `seed` |
+| [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md) | GPU | `gb300` | NVL72 / Grace C2C / IB，已补单卡低精度/KV 与 2×4 NVLink FSDP2/SM103 FA4 实测约束 | `seed` |
 
 ---
 
@@ -72,6 +72,8 @@
 ## Host CPU、内存、OS 内核与底层原理（`wiki/system/` & `wiki/concepts/`）
 
 ### Host CPU / 内存 / OS 内核 / 工具（`wiki/system/`）
+- [FSDP2 选择性激活重算、块级参数保留与 CUDA 可扩展显存段调优边界](wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) — `verified`（限单变量/Profiler实证项） · `chip: gb300, 5090` · 变长高水位 `expandable_segments:True` 消除重试风暴（20B `3.96%→33.35%`、13B `13.80%→36.44%`）、Dense `matmul` 与 MoE 隔层/`aten._grouped_mm.default` SAC 边界、与 5090 配额重试分界，及窄专家/NVLink 保留权重/FP32 Router 合并反例。
+- [Blackwell SM103 上 FlashAttention-4 非 128 对齐头宽反向修复与精度护栏](wiki/system/gpu-sm103-fa4-head-dim-alignment.md) — `verified`（算子级修复与精度对拍） · `chip: gb300` · 修复 `SM103 + BF16 + flash-attn-4 4.0.0b24` `head_dim=120` 反向 CuTe 谓词报错：反向 128 维补齐 + 显式 `softmax_scale=1/sqrt(120)` + 梯度裁回（可选 Triton 逐位等价拷贝），注明与端到端联合收益边界。
 - [Linux 音视频推理的本地运行时与原生 CPU 准备](wiki/system/os-local-runtime-and-native-preprocessing.md) — `verified` · `chip: 5090, x86, intel-f6m173` · 隔离 PRoot 系统调用跟踪开销（`27.48→8.52 s`）、轻量解析延迟导入框架（`25.6→0.2 s`）与单纯依赖本地化/降并发无收益边界。
 
 ### 底层硬原理（`wiki/concepts/`）
