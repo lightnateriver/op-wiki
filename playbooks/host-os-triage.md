@@ -7,7 +7,7 @@ chip: [x86, arm64, kunpeng, grace, any]
 interconnect: [numa, pcie, any]
 bottleneck: [cpu-bound, numa-remote, os-sched, memory-cap, io-bound]
 status: seed
-updated: 2026-12-09
+updated: 2026-12-11
 tags: [playbook, triage, cpu, memory, numa, linux, os]
 sources:
   - cases/2026-12-08-gb300-caption-serving-ablation.md
@@ -16,6 +16,7 @@ sources:
   - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
   - cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md
   - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
+  - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
 ---
 
 # Host CPU、内存、NUMA 与操作系统瓶颈排查决策树
@@ -30,7 +31,7 @@ sources:
 
 | 观测症状 | 第一检查命令 / 指标 | 若成立，瓶颈大概率是 | 排查方向 |
 | :--- | :--- | :--- | :--- |
-| **多卡并行或高并发时 CPU 打满、单步变慢（单卡正常）** | `mpstat -P ALL 1`、检查 `OMP_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `MKL_NUM_THREADS` | **线程过订阅 / 核争抢（`os-sched` / `cpu-bound`）** | 限制每进程底层线程数（通常设为 1~4），并按卡隔离绑定物理核 |
+| **多卡并行或高并发时 CPU 打满、单步变慢（单卡正常）** | `mpstat -P ALL 1`、检查 `cpu.stat` `nr_throttled` 及 `OMP_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `MKL_NUM_THREADS` | **线程过订阅 / 核争抢（`os-sched` / `cpu-bound`）** | 即使 `nr_throttled=0` 也须限制每进程底层线程数（通常 1~4）并按卡绑核：2×Ascend 910C 实测 `OMP_NUM_THREADS=4` 较 `8` 长文本吞吐 `+3.88%`、短文本 ITL P99 降 `-25.3%`（见 [Ascend 910C 档案](../wiki/hardware/ascend-910c.md) 与 [910C 混合推理消融](../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)） |
 | **H2D 拷贝慢、Tokenizer/数据预处理抖动、多 Socket 机器掉速** | `numactl --hardware` + `nvidia-smi topo -m`（或 `npu-smi info -t topo`）查卡所属 NUMA 节点 | **跨 NUMA 访存 / 跨 PCIe Root（`numa-remote`）** | 用 `numactl --cpunodebind=<n> --membind=<n>` 将进程绑到目标 GPU/NPU 所在的本地 NUMA 节点 |
 | **P99 延迟周期性出现几十到数百 ms 尖刺** | 检查 CPU `scaling_governor`、C-state、THP（`/sys/kernel/mm/transparent_hugepage/enabled`）、容器 `cpu.stat` 的 `nr_throttled` | **节能降频 / THP 内存整理停顿 / 容器 cgroup CPU 限流（`os-sched`）** | 切 `performance` 调频、检查 THP 改 `madvise`、取消或放宽 cgroup CPU quota |
 | **进程内存持续上涨、多线程分配慢、fork 后内存暴涨或 `Bus error`** | `free -h`、`df -h /dev/shm`、查看是否用默认 `glibc malloc` 或在 Python Dataset 里存大 dict/list | **内存分配器锁争抢 / CoW 膨胀 / `/dev/shm` 不足（`memory-cap`）** | 对比 `LD_PRELOAD` 切换 `jemalloc`/`tcmalloc`、扩容 `--shm-size`、大索引改 `mmap`/`Arrow` 只读共享 |
