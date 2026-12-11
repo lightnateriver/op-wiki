@@ -3,20 +3,23 @@ title: "扩散链路的容量边界、条件缓存与测量归因"
 domain: inference
 granularity: L2
 accelerator: [gpu, npu]
-chip: [5090, 910b]
+chip: [5090, 910b, 910c]
 interconnect: [pcie, hccs]
 bottleneck: [compute, comm, memory-cap, launch-bound]
 model_arch: [diffusion, vlm, audio]
-hardware: "4/8x RTX 5090；4/8x Ascend 910B，具体子型号见正文"
-stack: "CUDA侧 PyTorch 2.12.0+cu130 / Triton 3.7 / SageAttention 2.2；NPU侧 torch-npu 2.10.0.post4 / CANN 9.1"
+hardware: "4/8x RTX 5090；4/8x Ascend 910B/910C，具体子型号见正文"
+stack: "CUDA侧 PyTorch 2.12.0+cu130 / Triton 3.7 / SageAttention 2.2；NPU侧 torch-npu 2.10.0.post4/post7 / CANN 9.1–9.2.1"
 os_env: "Linux；内核、容器与Host型号不作跨环境推断"
 status: verified
-updated: 2026-12-09
+updated: 2026-12-11
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - raw/2026-12-08-diffusion-evidence-register.json
   - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
   - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
+  - cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md
+  - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
 ---
 
 # 扩散链路的容量边界、条件缓存与测量归因
@@ -79,6 +82,7 @@ CPU master、锁页副本是Host预算；H2D变快不保证进程PSS同步降低
 - 请求作用域缓存/实例级适配器复用原框架，异常路径释放和下一请求重算；不全局patch原生类。时间表资产缺失/指纹不符前置拒绝，不静默用错表/重新推理。
 - 模型变体/权重/LoRA、时间序列/shift/步数和条件时间决定AdaLN表；prompt文字和参考数量本身不是表key。保持既有调度器和modulation接口，表模式物理不加载被替代参数；其完整收益/联合接入只留案例。
 - 流式decoder应在原tile/overlap/因果范围内分工、RGB8/D2H/编码有界排空；不能把全局attention任意切成互不看见的小块。legacy/lightning/native-stream后端保留独立选择与回退；性能/精度及版本边界见案例G10。
+- **静态权重缓存与图捕获分层边界（Ascend 910B/910C 实证）**：静态 NZ / 合并投影缓存与请求内条件缓存是不同生命周期对象——自定义合并权重缓存约占 **`5.39 GiB/逻辑设备`** 空间代价，offload 路径须在 H2D 恢复后持有租约、迁移前退休并把必要准备计入完整请求（92 个真实投影 API 全正不代表 23 个完整模型格全正，详见 [GEMM 三平台案例](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md)）；图捕获须分层独立验收 eager、50 层 capture 容量、首输入与完整轨迹（详见 [图与生命周期案例](../../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md)），计时端点与重叠活动解释见 [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md)。
 
 ## 验证方式与观测指标（How to verify）
 
@@ -90,6 +94,6 @@ CPU master、锁页副本是Host预算；H2D变快不保证进程PSS同步降低
 
 ## 来源与关联
 
-- [完整案例、四桶和数据来源](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)：S06/S12/S14/R21–R25/R35/R46；以及 910B3 全形状消融 [8×910B3 全链路消融](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md)。
-- [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[NPU SP 队列限流与显存治理](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)；[常驻语音解码与低余量 OOM 退避](resident-decoding-and-batch-stability.md)。
-- [推理L0](../../playbooks/inference-triage.md)；[Host L0](../../playbooks/host-os-triage.md)；[5090硬件](../hardware/nvidia-5090.md)；[910B硬件](../hardware/ascend-910b.md)。
+- [完整案例、四桶和数据来源](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)：S06/S12/S14/R21–R25/R35/R46；以及 910B3/910C 实证 [8×910B3 全链路消融](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md) · [Ascend 三平台 W8A8 GEMM 边界](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md) · [Ascend 图捕获与异步生命周期验收](../../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md)。
+- [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[NPU SP 队列限流与显存治理](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)；[Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)；[常驻语音解码与低余量 OOM 退避](resident-decoding-and-batch-stability.md)。
+- [推理L0](../../playbooks/inference-triage.md)；[Host L0](../../playbooks/host-os-triage.md)；[5090硬件](../hardware/nvidia-5090.md)；[910B硬件](../hardware/ascend-910b.md)；[910C硬件](../hardware/ascend-910c.md)。

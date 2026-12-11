@@ -2,19 +2,20 @@
 title: "多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位"
 domain: inference
 granularity: L2
-accelerator: gpu
-chip: gb300
-interconnect: single-card
+accelerator: [gpu, npu]
+chip: [gb300, 910b]
+interconnect: [single-card, hccs, roce]
 bottleneck: [cpu-bound, launch-bound, memory-cap]
-model_arch: [vlm, dense]
-hardware: "1× NVIDIA GB300，Grace ARM64，TP1"
-stack: "vLLM 0.31.0 / CUDA 13.0 / FlashInfer / CUTLASS"
+model_arch: [vlm, dense, moe]
+hardware: "1× NVIDIA GB300（TP1） / 8× Ascend 910B1（1P1D TP4，详见硬件矩阵）"
+stack: "vLLM 0.31.0 (CUDA 13.0) / vLLM-Ascend 0.34.0rc1 (CANN 9.3.0)"
 os_env: "Linux ARM64 容器"
 status: verified
-updated: 2026-12-08
-tags: [serving, admission, prefix-cache, kv-cache, cuda-graph]
+updated: 2026-12-11
+tags: [serving, admission, prefix-cache, kv-cache, cuda-graph, aclgraph, mtp]
 sources:
   - cases/2026-12-08-gb300-caption-serving-ablation.md
+  - cases/2026-12-11-ascend-910b1-1p1d-decode-baseline-ablation.md
 ---
 
 # 多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位
@@ -34,6 +35,7 @@ sources:
 | 硬件 | 路径 | 状态 | 已验证条件 | 约束 |
 | :--- | :--- | :--- | :--- | :--- |
 | [NVIDIA GB300](../hardware/nvidia-gb300.md) | vLLM HTTP、FlashInfer、CUDA Graph | `verified` | 固定补队、共享/零命中分界、频繁 capture bucket 的单变量对照 | 9B 级混合 GDN/Attention，TP1。高并发结果绑定缓存率、实际形状和队列边界 |
+| [Ascend 910B](../hardware/ascend-910b.md) | vLLM-Ascend 1P1D、`FULL_DECODE_ONLY` ACLGraph、D 端关 APC | `verified`（限 910B1 TP4 解码单变量项） | `cudagraph_capture_sizes` 覆盖 `B×(1+k)` 消除 MTP3 `>C8` Eager 悬崖（`16K×C16`: `139.94→59.04 ms`）；单变量切 `FULL_DECODE_ONLY` 再降 `-82.1%`（`16K×C32`: `105.50→18.84 ms`）；D 端 `--no-enable-prefix-caching` 确保 `peak_kv_perc` 95–99.7% 真实容量压测 | 35B-A3B 混合 GDN/稀疏 Attention MoE，TP4/EP。`TASK_QUEUE_ENABLE=2` 与图捕获冲突；详见 [Ascend 910B 1P1D 解码全图与 HCCS](npu-ascend-vllm-pd-decode-graph-and-hccs.md) |
 
 ## 操作与场景分界
 
@@ -55,4 +57,4 @@ sources:
 
 ## 实证案例与关联条目
 
-[单卡消融与分段测量](../../cases/2026-12-08-gb300-caption-serving-ablation.md) · [ReplaySSM Decode](gpu-gdn-replayssm-decode.md) · [语音解码常驻与编译缓存边界](resident-decoding-and-batch-stability.md) · [推理 L0](../../playbooks/inference-triage.md) · [数据管线 L0](../../playbooks/data-pipeline-triage.md) · [Host L0](../../playbooks/host-os-triage.md)
+[单卡消融与分段测量](../../cases/2026-12-08-gb300-caption-serving-ablation.md) · [8×Ascend 910B1 1P1D 解码基线消融](../../cases/2026-12-11-ascend-910b1-1p1d-decode-baseline-ablation.md) · [Ascend 910B 1P1D 解码全图与 HCCS](npu-ascend-vllm-pd-decode-graph-and-hccs.md) · [ReplaySSM Decode](gpu-gdn-replayssm-decode.md) · [语音解码常驻与编译缓存边界](resident-decoding-and-batch-stability.md) · [推理 L0](../../playbooks/inference-triage.md) · [数据管线 L0](../../playbooks/data-pipeline-triage.md) · [Host L0](../../playbooks/host-os-triage.md)

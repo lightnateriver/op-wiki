@@ -20,8 +20,8 @@
 
 | 硬件档案卡 | 类别 | `chip` 标签 | 互联重点 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限） | `verified` |
-| [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE（Atlas A3 实测 `HCCL_OP_EXPANSION_MODE` 分界、`MC2=3+MB=4096` `early_eos` 根因与 `MB=2048`/`DECODE_ONLY_MC2=1` 修复、Hybrid `ITL P99 205.9–233.0 ms` 物理硬底、SuperKernel 桶裁剪、GDN 16-slot 环、`W8A8_NZ` 分界、`prof-r3` `WAIT% 3.35%` 与 `1P+1D` Mooncake PD） | `verified` |
+| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限；910B1 1P1D HCCS 与 `TASK_QUEUE_ENABLE=2` 图捕获冲突） | `verified` |
+| [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | `single-card` / HCCS / RoCE（Atlas A3 实测 `HCCL_OP_EXPANSION_MODE` 分界、`MC2=3+MB=4096` `early_eos` 根因与 `MB=2048`/`DECODE_ONLY_MC2=1` 修复、Hybrid `ITL P99` 物理硬底、SuperKernel 桶裁剪、GDN 16-slot 环、`W8A8_NZ` 分界、`WAIT% 3.35%`、`1P+1D` PD 与 CANN 9.2.1 局部 W8A8/频率观测） | `verified` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
 | [Intel x86_64 Family 6 Model 173（264 vCPU Host）](wiki/hardware/cpu-x86-intel-f6m173.md) | CPU | `x86`, `intel-f6m173` | 单卡 / PCIe / 6 NUMA，区分可见 CPU 与 cgroup 配额 | `seed` |
@@ -45,8 +45,9 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
+- [Ascend 910B vLLM-Ascend 1P1D 解码全图捕获、MTP 档位与 HCCS 调优](wiki/inference/npu-ascend-vllm-pd-decode-graph-and-hccs.md) — `verified`（单变量与联合组合分列） · `chip: 910b, arm64` · MTP `B×(1+k)` 捕获档位消 Eager 悬崖、`PIECEWISE → FULL_DECODE_ONLY` 单变量降 TPOT `-82.1%`（`105.5→18.84 ms`）、1P1D D 端关 APC 0% 复用验真、机内 HCCS/AIV 与布局联合优化边界及 `TASK_QUEUE_ENABLE=2` 图捕获冲突反例。
 - [Ascend NPU 序列并行量化 All-to-All 流水、异步队列限流与显存治理](wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) — `verified` · `chip: 910b, arm64` · Scale 尾部打包消 2,000 次 A2A、`(2,3,2)` 三段流水、SDMA vs AIV、静态池 `lag=0` / 回退 `lag>=1` 防双池 OOM、LRU 池与按序列分级常驻、纯 CPU 噪声重叠（含次流争抢 `12.4×` 与 `O`-INT8 无收益反例）。
-- [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟。
+- [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300, 910b` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟（含 910B1 MTP 档位与 D 端关 APC 边界）。
 - [扩散链路的容量边界、条件缓存与测量归因](wiki/inference/diffusion-capacity-and-measurement.md) — `verified`限指定单变量/Profiler证据 · `chip: 5090, 910b` · SP前OOM、FP16存储、组件/整网分母、真实累加策略和请求排空；联合配方只留L4。
 - [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86, intel-f6m173` · vLLM 常驻服务启动期健康检查（热态检查 `10.8→0.03 s`）、分区编码缓存清理、编译缓存同键漂移、`batch_invariant` 权衡与低余量 OOM 退避反例。
 - [vLLM Recipes Agent API 与跨硬件配方实证校准](wiki/inference/vllm-recipes-api-and-cross-hardware-verification.md) — `verified` · `chip: 910c, 910b, 950, b300, gb300, h100` · `recipes.vllm.ai` `llms.txt`/`.md`/`.json` 接口与 `Qwen4-35B-A3B` 跨平台校准边界（NVIDIA/AMD `MTP=3 + nvfp4` vs Ascend 910C `DP2xTP1+EP2, MTP=1, MB=2048, MC2=3, D4_final`、`early_eos` 修复与 `cudagraph_capture_sizes` 截断坑）。
@@ -60,6 +61,8 @@
 ## L3 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝）
 
 ### 推理优化（Inference · L3）
+- [Ascend 三平台 W8A8 GEMM 的布局、动态 M 与整网收益边界](wiki/inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) — `verified`（限已测五类 N/K） · `chip: 910b, 910c` · 910B1/910B3/910C 静态 NZ 权重与动态 M 边界、92 API 回放全正 vs 整网负例与 `5.39 GiB` 权重成本、UB `196,608 B` 越界与热缓存冲洗反例。
+- [Ascend 融合算子的数值合同、真实消费者与异步生命周期边界](wiki/inference/npu-ascend-operator-numerics-and-async-contracts.md) — `verified` · `chip: 910b, 910c` · 量化舍入与真实消费者绑定、非默认流 Ready/Free/重写生命周期、图捕获分层验收与七节点单核反慢 `6.69%/9.91%` 反例。
 - [Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) — `verified` · `chip: 910b` · 双模式 8b/7b INT8-PV + K-4096 尺度共享、任意尾块 `0..4095` 魔数掩码与 `<=262K` 全形状泛化、Ascend C UB 错位/`PIPE_V` 投毒单测法（含 128 KB `L0C` 交错 `+39.4%`、融合 QKV `-2.4%` 与非关键路径反例）。
 - [混合 GDN/Attention 推理的 ReplaySSM Decode 与 launch 形状](wiki/inference/gpu-gdn-replayssm-decode.md) — `verified` · `chip: gb300` · 窗口对齐、稳态与排空热点、小 batch launch 精度回滚。
 - [扩散模型packed通信对齐与分片输出](wiki/inference/diffusion-packed-communication-and-sharded-output.md) — `verified`限5090指定范围；910B迁移为`hypothesis` · 字节对齐同机A/B、局部预测后聚合、CTA/FP8小块归约无收益边界。
@@ -75,6 +78,7 @@
 ## Host CPU、内存、OS 内核与底层原理（`wiki/system/` & `wiki/concepts/`）
 
 ### Host CPU / 内存 / OS 内核 / 工具（`wiki/system/`）
+- [Ascend 性能测量、工具边界与重叠诊断反例](wiki/system/npu-performance-measurement-and-evidence.md) — `verified` · `chip: 910b, 910c` · `Event.elapsed_time` 计时污染、910B3 `1600/1800 MHz` vs 910C `1850 MHz` 频率口径、Cube busy ≠ 有效算力、AIV 重叠消融反例与工具静默 `0` 样本故障。
 - [FSDP2 选择性激活重算、块级参数保留与 CUDA 可扩展显存段调优边界](wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) — `verified`（限单变量/Profiler实证项） · `chip: gb300, 5090` · 变长高水位 `expandable_segments:True` 消除重试风暴（20B `3.96%→33.35%`、13B `13.80%→36.44%`）、Dense `matmul` 与 MoE 隔层/`aten._grouped_mm.default` SAC 边界、与 5090 配额重试分界，及窄专家/NVLink 保留权重/FP32 Router 合并反例。
 - [Blackwell SM103 上 FlashAttention-4 非 128 对齐头宽反向修复与精度护栏](wiki/system/gpu-sm103-fa4-head-dim-alignment.md) — `verified`（算子级修复与精度对拍） · `chip: gb300` · 修复 `SM103 + BF16 + flash-attn-4 4.0.0b24` `head_dim=120` 反向 CuTe 谓词报错：反向 128 维补齐 + 显式 `softmax_scale=1/sqrt(120)` + 梯度裁回（可选 Triton 逐位等价拷贝），注明与端到端联合收益边界。
 - [Linux 音视频推理的本地运行时与原生 CPU 准备](wiki/system/os-local-runtime-and-native-preprocessing.md) — `verified` · `chip: 5090, x86, intel-f6m173` · 隔离 PRoot 系统调用跟踪开销（`27.48→8.52 s`）、轻量解析延迟导入框架（`25.6→0.2 s`）与单纯依赖本地化/降并发无收益边界。
