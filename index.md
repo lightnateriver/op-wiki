@@ -20,7 +20,7 @@
 
 | 硬件档案卡 | 类别 | `chip` 标签 | 互联重点 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限） | `verified` |
+| [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限；910B1 1P1D HCCS 与 `TASK_QUEUE_ENABLE=2` 图捕获冲突） | `verified` |
 | [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE，已补 CANN 9.2.1 局部 W8A8 GEMM 与频率观测实测 | `seed` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
@@ -45,8 +45,9 @@
 ## L2 框架与执行调度级（中粒度：批处理、图捕获、并发预取）
 
 ### 推理优化（Inference · L2）
+- [Ascend 910B vLLM-Ascend 1P1D 解码全图捕获、MTP 档位与 HCCS 调优](wiki/inference/npu-ascend-vllm-pd-decode-graph-and-hccs.md) — `verified`（单变量与联合组合分列） · `chip: 910b, arm64` · MTP `B×(1+k)` 捕获档位消 Eager 悬崖、`PIECEWISE → FULL_DECODE_ONLY` 单变量降 TPOT `-82.1%`（`105.5→18.84 ms`）、1P1D D 端关 APC 0% 复用验真、机内 HCCS/AIV 与布局联合优化边界及 `TASK_QUEUE_ENABLE=2` 图捕获冲突反例。
 - [Ascend NPU 序列并行量化 All-to-All 流水、异步队列限流与显存治理](wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) — `verified` · `chip: 910b, arm64` · Scale 尾部打包消 2,000 次 A2A、`(2,3,2)` 三段流水、SDMA vs AIV、静态池 `lag=0` / 回退 `lag>=1` 防双池 OOM、LRU 池与按序列分级常驻、纯 CPU 噪声重叠（含次流争抢 `12.4×` 与 `O`-INT8 无收益反例）。
-- [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟。
+- [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300, 910b` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟（含 910B1 MTP 档位与 D 端关 APC 边界）。
 - [扩散链路的容量边界、条件缓存与测量归因](wiki/inference/diffusion-capacity-and-measurement.md) — `verified`限指定单变量/Profiler证据 · `chip: 5090, 910b` · SP前OOM、FP16存储、组件/整网分母、真实累加策略和请求排空；联合配方只留L4。
 - [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86, intel-f6m173` · vLLM 常驻服务启动期健康检查（热态检查 `10.8→0.03 s`）、分区编码缓存清理、编译缓存同键漂移、`batch_invariant` 权衡与低余量 OOM 退避反例。
 
