@@ -23,3 +23,10 @@
 - **2026-12-08** `[upgrade]` 完成 4 项轻量加固：新增 `model_arch` 字段与零依赖筛选 CLI `scripts/query_kb.py`；在 `scripts/check_kb.py` 增加 `verified` 溯源防幻觉门禁；在 `kb-harvest` 与 `README.md` 固化两阶段交接（防长会话 Context Rot）万能 Prompt；新增 `probes/` 统一基线探测包与 `.github/workflows/lint.yml` CI。
 - **2026-12-08** `[upgrade]` 补齐专项多步优化收割与无收益反哺闭环：新增 `.agents/skills/kb-harvest/SKILL.md`、支持 `outcome: no-gain` 与多步消融/无收益模板、补充脱敏与多机 `git pull --rebase` 红线，并升级 `scripts/check_kb.py`。
 - **2026-12-08** `[init]` 初始化 `op-wiki` 知识库骨架：建立 L0–L4 分层目录、约束规则（`AGENTS.md` + `.agents/rules/` + `.agents/skills/`）、4 套文档模板、2 份种子诊断 Playbook 与结构校验脚本 `scripts/check_kb.py`。
+
+## 2026-12-11：本地算子经验融合
+
+- 基于固定上游提交17574b343b00dafc9b2bc7bdc0ec5edeb14619b8，保留原有来源和适用边界。
+- 新增4个历史案例、3个技术页、4份脱敏证据摘要及来源登记，覆盖LK-001至LK-024。
+- 补充910B/910C硬件页、推理排障与扩散容量页；910C整体seed状态不升级。
+- 明确保留GEMM整网负例、未完成格、缓存空间成本、频率/PMU边界和工具错误；没有新设备运行或默认版本变更。

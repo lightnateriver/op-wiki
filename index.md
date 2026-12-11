@@ -94,3 +94,9 @@
 - [统一基线与 Profiling 探测包（`probes/README.md`）](probes/README.md) — GPU + NPU + Host CPU/NUMA/OS 全栈指纹、短窗口 Nsight/msprof 清单、DataLoader 二分脚本。
 - 全栈精确筛选：`python scripts/query_kb.py --help`
 - 结构与溯源校验：`python scripts/check_kb.py`
+
+## 本地融合增量（2026-12-11）
+
+- [Ascend融合算子的数值合同、真实消费者与无收益边界：可复用方法](wiki/inference/npu-ascend-operator-numerics-and-async-contracts.md) — 历史实测范围、负例与来源分开；对应L4由案例总表路由。
+- [Ascend三平台W8A8 GEMM的布局、动态M与整网收益边界：可复用方法](wiki/inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) — 历史实测范围、负例与来源分开；对应L4由案例总表路由。
+- [Ascend性能测量、工具边界与重叠诊断反例：可复用方法](wiki/system/npu-performance-measurement-and-evidence.md) — 历史实测范围、负例与来源分开；对应L4由案例总表路由。

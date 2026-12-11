@@ -17,3 +17,12 @@
 | 2026-12-08 | [8×RTX 5090 均衡多阶段管线中 VLM 8-bit/FP16 量化无显著端到端收益复盘](2026-12-08-rtx5090-vlm-quant-balanced-pipeline-no-gain.md) | `inference` | `5090`, `x86` | `vlm` | `compute` | `PyTorch 2.10+cu128 / Triton 3.6 / Ray Data 2.54` | `no-gain` | 孤立 MXFP8 GEMM `2.64×` / FP16-acc16 `1.36×`，但四引擎均衡管线端到端仅快 `+1.88%` / `+0.18%`，纯 BF16 精度误差小 `4.5×` 综合最优 | `verified` |
 | 2026-12-08 | [8×RTX 5090 六模型纯 FP16/BF16 TensorRT 视频视觉质检管线三轮多步消融复盘](2026-12-08-rtx5090-multi-model-video-qc-trt-pipeline.md) | `data-pipeline` | `5090`, `x86` | `vlm`, `dense`, `data-only` | `compute` / `memory-cap` / `cpu-bound` / `io-bound` / `launch-bound` / `os-sched` | `PyTorch 2.10+cu128 / TRT 11.5 / Triton 3.6 / CUVID / Ray Data 2.44 / Lance 13.0` | `success` | 零 FP8 下纯处理提速 `2.80×`（`24.7→69.2 vh/GPU-h`）、稳态 SM `51.5%→91.5%` / 功耗 `94.5%`（`543/575W`）、FP32 仲裁 `11:11` 无偏；含 7 项 `no-gain/reverted` 根因 | `verified` |
 | 2026-12-08 | [RTX 5090 视频编解码选型与 x264 Preset/CRF 消融复盘](2026-12-08-rtx5090-video-codec-h264-h265-soft-vs-nvenc-ablation.md) | `data-pipeline` | `5090`, `x86`, `iris-xe` | `data-only` | `cpu-bound` / `io-bound` / `compute` | FFmpeg / libx264 / NVENC / NVDEC / QSV / VMAF | `partial` | 89 个源的 NVDEC 与同机 CPU 解码像素一致。veryfast CRF 20 体积小 23.7%；保存慢 preset、码控、PTS 与色彩回滚边界，联合对照单列 | `verified` |
+
+## 算子开发历史经验融合（2026-12-11）
+
+| 案例 | 芯片 | 结果 | 资格 |
+|---|---|---|---|
+| [Ascend融合算子的数值合同、真实消费者与无收益边界](2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md) | 910B系列/910C | partial | 历史局部实测；原始轨迹未随参考库完整公开 |
+| [Ascend三平台W8A8 GEMM的布局、动态M与整网收益边界](2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md) | 910B系列/910C | partial | 历史局部实测；原始轨迹未随参考库完整公开 |
+| [Ascend图捕获、目标布局与异步生命周期的分层验收](2026-12-11-ascend-graph-layout-and-async-lifetime.md) | 910B系列/910C | partial | 历史局部实测；原始轨迹未随参考库完整公开 |
+| [Ascend性能测量、工具边界与重叠诊断反例](2026-12-11-ascend-measurement-profiling-and-no-gain.md) | 910B系列/910C | no-gain | 历史局部实测；原始轨迹未随参考库完整公开 |

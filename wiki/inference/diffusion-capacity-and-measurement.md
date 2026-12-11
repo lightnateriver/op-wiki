@@ -11,12 +11,13 @@ hardware: "4/8x RTX 5090；4/8x Ascend 910B，具体子型号见正文"
 stack: "CUDA侧 PyTorch 2.12.0+cu130 / Triton 3.7 / SageAttention 2.2；NPU侧 torch-npu 2.10.0.post4 / CANN 9.1"
 os_env: "Linux；内核、容器与Host型号不作跨环境推断"
 status: verified
-updated: 2026-12-09
+updated: 2026-12-11
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - raw/2026-12-08-diffusion-evidence-register.json
   - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
   - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
 ---
 
 # 扩散链路的容量边界、条件缓存与测量归因
@@ -93,3 +94,9 @@ CPU master、锁页副本是Host预算；H2D变快不保证进程PSS同步降低
 - [完整案例、四桶和数据来源](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)：S06/S12/S14/R21–R25/R35/R46；以及 910B3 全形状消融 [8×910B3 全链路消融](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md)。
 - [通信和分片输出](diffusion-packed-communication-and-sharded-output.md)；[NPU SP 队列限流与显存治理](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md)；[Blackwell精度权衡](gpu-blackwell-precision-and-vlm-quant-tradeoffs.md)；[常驻语音解码与低余量 OOM 退避](resident-decoding-and-batch-stability.md)。
 - [推理L0](../../playbooks/inference-triage.md)；[Host L0](../../playbooks/host-os-triage.md)；[5090硬件](../hardware/nvidia-5090.md)；[910B硬件](../hardware/ascend-910b.md)。
+
+## 2026-12-11补充：权重缓存和图的分层边界
+
+静态NZ/合并投影缓存与请求内条件缓存是不同对象。新增[GEMM案例](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md)保留约5.39GiB/逻辑设备的额外权重成本，以及offload路径在H2D恢复后持有租约、迁移前退休并把必要准备计入完整请求的合同。92个真实投影API点全正不授23个完整模型格全正。
+
+[图与生命周期案例](../../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md)区分eager、capture容量、首输入和完整轨迹。旧窗口中的采样、OOM及后续修复分别保留。计时端点和重叠活动解释见[测量方法](../system/npu-performance-measurement-and-evidence.md)，不把未解释差额升格为物理下限。

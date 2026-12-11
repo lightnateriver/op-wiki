@@ -6,12 +6,13 @@ accelerator: npu
 chip: 910b
 interconnect: [hccs, roce]
 status: verified
-updated: 2026-12-09
+updated: 2026-12-11
 tags: [hardware-profile, ascend, npu, 910b, 910b3, hccs, l0c, ub, fractal-nz, ascendc]
 sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
   - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
 ---
 
 # Ascend 910B 硬件约束档案
@@ -67,3 +68,7 @@ sources:
 - 关联技术页：[Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](../inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) · [Ascend NPU SP 量化 All-to-All 流水、异步队列限流与显存治理](../inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) · [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)（910B 迁移为 `hypothesis`） · [视频重编码编码器与 x264 档位选择](../data-pipeline/video-encode-codec-and-x264-pareto.md)
 - 精确筛选命令：`python scripts/query_kb.py --chip 910b`
 - 查无收益反例：`python scripts/query_kb.py --chip 910b --outcome no-gain`
+
+## 2026-12-11补充：子型号、实际容量与收益范围
+
+910B1与910B3按实际设备身份区分；业务环境标签不能代替硬件型号。新增GEMM经验覆盖两者各32实际输入回放点和各8完整模型格，但均存在整网负例；不能由单投影全正授模型全正。一次910B3实际平台查询UB196608B，原按其他架构容量放行的230656B候选越界；这只是所测平台身份的证据，迁移时重新核对。参见[GEMM三平台案例](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md)。

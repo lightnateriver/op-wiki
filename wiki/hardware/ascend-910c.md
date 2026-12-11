@@ -6,9 +6,10 @@ accelerator: npu
 chip: 910c
 interconnect: [hccs, roce]
 status: seed
-updated: 2026-12-08
+updated: 2026-12-11
 tags: [hardware-profile, ascend, npu, 910c]
-sources: []
+sources:
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
 ---
 
 # Ascend 910C 硬件约束档案
@@ -34,3 +35,7 @@ sources: []
 ## 6. 关联实证案例
 - 精确筛选命令：`python scripts/query_kb.py --chip 910c`
 - 查无收益反例：`python scripts/query_kb.py --chip 910c --outcome no-gain`
+
+## 2026-12-11补充：已有局部W8A8实测
+
+本卡整体仍为seed；新增历史案例仅补充9392配置/CANN9.2.1/torch_npu2.10 post7的固定W8A8合同、28个实际输入投影回放点与7个完整模型格，另一最大例未完成。该范围不能认证全部910C规格、其他SDK或其他融合核。默认仍为原V1对照。参见[GEMM三平台案例](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md)和[测量边界](../system/npu-performance-measurement-and-evidence.md)。
