@@ -36,8 +36,12 @@ sources:
 
 | 档位 | 配置组成 | 归因类型 | 关键吞吐与延迟指标（显式分母） | 精度 / 早停表现 | 定位 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`D3`** (`H6_d2_hostopt_mem92`) | `D2 + enable_cpu_binding=true + GC_FREEZE=1 + SYNC_OPT=1 + gpu_memory_utilization=0.92` | `联合改动` | 短输出峰值 **`403.85 tok/s/c`**（总计 `807.70`，相对 `B0` **`+8.57%`** / 相对 `S0` **`+72.8%`**）；`TTFT Mean 479.8 ms`（相对 `S0` **`-64.0%`**）；`TPOT P50 17.38 ms`；KV `32.64 GiB` | 承接 `D2` Direct MME `2194.90/2800`（`+2.37%` PASS）；`MB=4096` 仍存在 `MC2=3` 混合 chunked prefill `early_eos` 边界 | **短序列峰值参考** |
-| **`D4_final`** (`D3 + MB=2048`) | `D3 + MAX_NUM_BATCHED_TOKENS=2048` | `单变量`（相对 `D3`）/ 联合交付档 | `decode_tput` **`395.02 tok/s/c`**（总计 `790.04`，相对 `S0` **`+69.0%`** / 相对 `B0_mb2048` **`+8.9%`**）；`mixed_interference` **`225.87 tok/s/c`**（相对 `B0_mb2048` **`+25.8%`**，`ITL P99 219.17 ms` 较 `B0` **`-44.1%`**）；`longctx_qsa` **`37.08 tok/s/c`**（相对 `B0_mb2048` **`+31.1%`**，`ITL P99 240.85 ms` 较 `B0` **`-48.4%`**） | Suite 2 `mixed_prod`：`0.5 QPS` **`100.00%`** 单请求 SLA 通过（`34/34`，`TTFT P95 2455.81 ms`, `TPOT P95 33.37 ms`, `ITL P99 233.01 ms`, `early_eos 0.00%`）；`1.0 QPS` **`141.61 tok/s/c`**（`61.76%` 通过，`0.00%` eos）；`3.0 QPS` `0.00%` eos，`2.0 QPS` `2.94%` eos | **Hybrid 生产交付帕累托最优** |
+| **`D3`** (`H6_d2_hostopt_mem92`) | `D2 + enable_cpu_binding=true + GC_FREEZE=1 + SYNC_OPT=1 + gpu_memory_utilization=0.92` | `联合改动` | 短输出峰值 **`403.85 tok/s/c`**（总计 `807.70`，相对 `B0` **`+8.57%`** / 相对 `S0` **`+72.8%`**）；`TTFT Mean 479.8 ms`（相对 `S0` **`-64.0%`**）；`prefill_ttft (8K)` **`55.3 tok/s`**（相对 `S0 35.8` **`+54.4%`**，`TPOT -59.6%`）；`TPOT P50 17.38 ms`；KV `32.64 GiB` | 承接 `D2` Direct MME `2194.90/2800`（`+2.37%` PASS）；`MB=4096` 仍存在 `MC2=3` 混合 chunked prefill `early_eos` 边界 | **短序列与 8K 峰值参考** |
+| **`D4_final`** (`D3 + MB=2048`) | `D3 + MAX_NUM_BATCHED_TOKENS=2048` | `单变量`（相对 `D3`）/ 联合交付档 | `decode_tput` **`395.02 tok/s/c`**（总计 `790.04`，相对 `S0` **`+69.0%`** / 相对 `B0_mb2048` **`+8.9%`**）；`mixed_interference` **`225.87 tok/s/c`**（相对 `B0_mb2048` **`+25.8%`**，`ITL P99 219.17 ms` 较 `B0` **`-44.1%`**）；`prefill_ttft (8K)` **`49.0 tok/s`**（相对 `B0_mb2048 33.3` **`+47.2%`**，`TTFT 1438.7 ms` 较 `B0_mb2048 -30.9%`，`ITL P99 228.7 ms` `-42.2%`）；`longctx_qsa` **`37.08 tok/s/c`**（相对 `B0_mb2048` **`+31.1%`**，`ITL P99 240.85 ms` 较 `B0` **`-48.4%`**） | Suite 2 `mixed_prod`：`0.5 QPS` **`100.00%`** 单请求 SLA 通过（`34/34`，`TTFT P95 2455.81 ms`, `TPOT P95 33.37 ms`, `ITL P99 233.01 ms`, `early_eos 0.00%`）；`1.0 QPS` **`141.61 tok/s/c`**（`61.76%` 通过，`0.00%` eos）；`3.0 QPS` `0.00%` eos，`2.0 QPS` `2.94%` eos | **Hybrid 生产交付帕累托最优** |
+
+### NPU 利用率全链路跃升与分层诚实归因
+- **4 轮实测 Profiling 稳态 Decode NPU 有效算力轨迹**：`Stock (S0) 33.3% (WAIT 66.7%)` → `R1 Overlap 58.7% (41.3%)` → `R2 DP2+MTP1+SuperKernel+MC2 93.4% (6.6%)` → **`终版 (+4×W8A8_NZ) 96.65% (WAIT 3.35%, HCCL 阻塞 0.00%)`**。
+- **诚实来源归因**：框架自带能力（`DP2×TP1+EP2`、`OMP=4/AIV`、`MTP=1`、`SuperKernel`）贡献大盘吞吐主力（`+27%..+59%`）并将利用率推至 `93.4%`；自研与工程代码主要提供**稳定性解锁**（`GDN 16-slot` 环形缓冲消除 `16/32→0/32` `507035` 崩溃以安全启用 `MC2=3`；`MB=2048 / Decode-Only MC2` 消除 `early_eos`）及局部精抠（`4× W8A8_NZ +1.5%..+2.8%`；`GC_FREEZE+SYNC_OPT+cpu_binding+0.92 KV` 短交互首字 `-15.4%` / 8K `+28.9%`）。当前 `MegaMoE 40.3% + SuperKernel 22.5%` 处于 CANN 闭源底层核，下一阶段需 AscendC 底层算子自研或切换 PD 分离。
 
 ## 3. Hybrid SLA 物理边界与 `no-gain` 阈值（`MB=1024..4096` 扫描）
 - **`MB=1024/1536/2048/4096` 扫描实证**：
@@ -50,4 +54,4 @@ sources:
 | 档位 | 总分（`/2800`） | Perception | Cognition | Macro Acc | 相对 Stock `B0`（`2144.09`） | 门禁结果 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`D4_final`** | **`2168.88`** | `1527.45` | `641.43` | `84.69%` | **`+1.16%`** | **PASS** |
-| **`D2`** | **`2194.90`** | — | — | — | **`+2.37%`** | **PASS** |
+| **`D2`** | **`2194.90`** | `1548.83` | `646.07` | `85.38%` | **`+2.37%`** | **PASS** |

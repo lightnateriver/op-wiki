@@ -4,7 +4,7 @@ domain: hardware
 granularity: hardware
 accelerator: npu
 chip: 910c
-interconnect: [hccs, roce]
+interconnect: [single-card, hccs, roce]
 status: verified
 updated: 2026-12-11
 tags: [hardware-profile, ascend, npu, 910c, atlas-a3]
@@ -12,6 +12,8 @@ sources:
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
+  - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
 ---
 
 # Ascend 910C 硬件约束档案
@@ -22,6 +24,7 @@ sources:
 - 相对 910B 在算力、片内/显存规模与互联能力上代际升级；注意核对当前 CANN 版本对目标低精度算子（INT8 / FP8 / BF16 等）及融合算子的实际支持成熟度，不要把 910B 的老版本手工规避方案直接套用，也不要默认全部低精度算子已达理论峰值。
 - **动态 per-channel `W8A8_NZ` 矩阵规模分界**：`2–25 MB` 小规模稠密 `W8A8_NZ` GEMM 在 910C 上比 BF16 ND **慢 `1.12x–3.00x`**（严禁无差别推广）；而在大尺寸 LM Head（如 4 个 target+draft LM Head）上启用动态 per-channel `W8A8_NZ`（联合 `D1` 组成 `S6`）可稳定兑现正收益（`decode_tput +1.51%` / `mixed_interference +2.27%` vs `D1`，`+7.25%` / `+15.81%` vs `B0`，Full MME `2194.90/2800` 较 Stock `+2.37%`）。
 - **`F4_HC` `260->272` NZ 改写边界**：在 SuperKernel 已将原版 `TextGR` 编译至 `40.6 us` 时，再强行改写 NZ 反而退化 **`-2.4% / -7.8%`**。
+- **局部 W8A8 自定义 NZ GEMM 实测边界（CANN 9.2.1）**：在实测单机配置 + `CANN 9.2.1 / torch_npu 2.10 post7` 下验证了固定五类 N/K 的 W8A8 合同（28 个实际输入投影回放点 API 降时 `6.49%–15.84%`，7 个完整模型格推理+保存降时 `0.23%–2.40%`，另一最大例多次中断未完成）；该 `CANN 9.2.1/post7` 产物不可跨 ABI 复用，亦不代表全部 910C 规格或其他融合核。
 
 ## 2. 显存容量与带宽特征
 - 更高显存容量与带宽会改变 Prefill/Decode 瓶颈拐点和最大并发批大小；从 910B 迁移过来的 `max_num_seqs`、`max_num_batched_tokens` 与 KV 预留比例必须重测，不可沿用旧值。
@@ -44,14 +47,16 @@ sources:
 - **`gdn_attn_builder.py` 异步 H2D 锁页缓冲竞态（`GDN_INDEX_RACE_FIX=1`）**：`AscendGDNAttentionMetadataBuilder._copy_sequence_indices_to_device` 与 `AscendGDNHostMetadataBuilder._build_fused_metadata` 若使用单缓冲 pinned-CPU 张量，Step `T+1` 会在 Step `T` 的 `aclrtMemcpyAsync` 读完前覆写索引，导致长文本下 100% 触发 NPU `507035`（`GatherV3Base` 越界）崩溃；改为 16-slot pinned-CPU + device 环形缓冲可零主机同步彻底消除该竞态，从而安全解锁 `enable_fused_mc2=3`（`D1`）。
 - **Dual-DP 全并发预热约束**：`DP>=2` 基准测试必须以 **`>= max(C, dp_size*4)`** 的全目标并发预热，否则正式窗口会触发单次 `11.1 s` `ArgSort` rank 冷启动尖刺。
 - **Host 线程配比**：在确认容器 `nr_throttled=0` 后，2 卡部署将 `OMP_NUM_THREADS` 由 `8` 降至 `4` 可单变量提升长文本吞吐 `+3.88%` 并降低短文本 ITL P99 `-25.3%`（详见 [Host CPU/内存/OS 排查决策树](../../playbooks/host-os-triage.md)）。
+- **无驱动容器 CPU 单测约束**：在未挂载宿主机 NPU 驱动的容器内运行 `pytest` 单元测试时，`import torch` 自动加载 `torch_npu` 会因缺 `libascend_hal.so` 失败；必须注入 `TORCH_DEVICE_BACKEND_AUTOLOAD=0`。
 
 ## 5. Profiling 工具链与核心指标
 - 主力工具：`msprof`、`torch_npu.profiler`、`npu-smi`。
 - 重点关注：算力提升后 Host 调度/Launch 占比是否反而放大（Compute/BW 变快后常暴露 CPU 瓶颈）。2×910C 混合架构实测（`TorchNPUProfilerWrapper` Level1 + PipeUtilization）显示 Stock 基线 Device WAIT 高达 `66.7%`（HCCL `18.0%`）；`prof-r1` 引入重叠与 MTP1 后 WAIT 降至 `41.33%`（HCCL 非重叠墙钟 `3.20%`），剩余空闲 `43.5%` 为 `0.1–1 ms` 步内/图外 eager 下发空隙（`aclrtLaunchKernelWithHostArgs`）；Round 5 clean `prof-r3`（`S6`：`DP2xTP1+EP2 + D1 + W8A8_NZ LM Head + SuperKernel`）稳态 Decode **`WAIT%` 进一步降至 `3.35%`**（**`96.65%`** NPU 忙碌：`MegaMoe 40.29%`、`SuperKernel 22.52%`、`MatMulV2 14.36%`、`W8A8 LM Head 3.93%`、`_hc_combine 2.57%`）。
+- **已测频率观测边界**：910C 在某实测窗口 253 个正式点记录到 `1850/1850 MHz` 且原因码 `0`（与 910B3 随机 INT8 窗口 `1600/1800 MHz` 降频表现不同，不可跨平台套用运行频率分母）；详见 [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md)。
 
-## 6. 关联实证案例
-- [2×Ascend 910C 混合 GDN/MoE 35B-A3B 推理多轮消融、Profiling 与竞态修复复盘（Round 1–4）](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)
-- [2×Ascend 910C 混合 GDN/MoE 35B-A3B Round 5（DP2+S6+PD 冒烟）消融与边界复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)
-- [2×Ascend 910C 混合 GDN/MoE 35B-A3B Round 6（D3/D4_final、early_eos 根因与 SLA 边界）](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)
+## 6. 关联实证案例与技术页
+- Qwen4-35B-A3B 实证案例：[Round 1–4](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md) · [Round 5](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md) · [Round 6](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)
+- Ascend 通用/GEMM 实证案例：[Ascend 三平台 W8A8 GEMM 边界](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md) · [Ascend 性能测量与工具边界反例](../../cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md)
+- 关联技术页：[Ascend 三平台 W8A8 GEMM 布局与分派](../inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) · [Ascend 融合算子数值合同与生命周期](../inference/npu-ascend-operator-numerics-and-async-contracts.md) · [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md) · [vLLM Recipes 跨硬件校准](../inference/vllm-recipes-api-and-cross-hardware-verification.md)
 - 精确筛选命令：`python scripts/query_kb.py --chip 910c`
 - 查无收益反例：`python scripts/query_kb.py --chip 910c --outcome no-gain`

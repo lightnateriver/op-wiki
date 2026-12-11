@@ -20,6 +20,11 @@ sources:
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md
+  - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
+  - cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
+  - cases/2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md
+  - cases/2026-12-11-ascend-910b1-1p1d-decode-baseline-ablation.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -52,6 +57,7 @@ sources:
 | **单卡微基准算子显著提速（如 `1.26×`），或单卡开次流并发另一模块后，端到端无收益甚至反慢** | 在 `msprof`/`nsys` 跨卡时间轴看该核是否落入通信阴影，以及同卡 AI Core/SM 是否已被主任务打满 | **非关键路径优化被通信掩盖** 或 **单卡满载次流硬件核争抢（实测 910B3 AudioDecode 慢 `12.4×`）** | **L2/L3**：先定位跨卡关键路径再改核；满载卡优先重叠纯 Host CPU 线程而非再启设备次流。见 [910B 屋顶线与反例](../cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md) |
 | **昇腾自定义量化核零报错零 NaN 但小块/异形静默出乱码，或换形状后 75% 用例回退慢路径** | 用真实 shape + `±40.0` 尾部 padding 投毒单测扫 `wl=0..4095`、`sb=8/16/32` 与 `S1!=S2`；核对 `copy_ubuf_to_ubuf` 后是否缺 `pipe_barrier(PIPE_V)` 及尾块 padding `scOrig` 清零 | **Ascend C UB 流水线缺栅栏竞态 / K-Group 尾块尺度污染 / 形状准入过严回退慢路径** | **L3**：先过投毒单测再进整网，并用魔数尾掩码解锁全形状快路径。见 [910B INT8-PV 与 Ascend C 算子开发](../wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) |
 | **910C Dual-DP（`DP>=2`）正式窗口出现单次 10+ s 尖刺、新解码图桶未生效，或 `enable_fused_mc2=3` 长短混跑早停偏高 / Hybrid `ITL P99` 难破 `200 ms`** | 核查预热并发是否低于 `max(C, dp_size*4)`、配置中是否残留废弃 `cudagraph_capture_sizes`，及混合 chunked prefill 下 `MAX_NUM_BATCHED_TOKENS` 窗长与 `early_eos` 比例 | **Dual-DP 欠并发预热致 `ArgSort` rank 冷编译 / 旧字段静默钳制新图桶 / `MC2=3 + MB=4096` 早停（`11.8%–23.5%`）与 Hybrid 物理底限（`205.9–233.0 ms`）** | **L2/L3**：强制全并发预热；删除废弃 `cudagraph_capture_sizes`；将 `MB` 降至 **`2048`**（`0.5/1.0/3.0 QPS` `0.00%` eos，`ITL P99 -39%..-48%`）或 opt-in `VLLM_ASCEND_QWEN4_DECODE_ONLY_MC2=1`（全 QPS `0.00%` eos，`-7%..-12%` 吞吐）；严格 `<200 ms` `ITL P99` 切 PD 分离。见 [910C 档案](../wiki/hardware/ascend-910c.md) 与 [Round 6 复盘](../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md) |
+| **开启 MTP 投机采样后，并发越过低阈值（如 `>8`）TPOT 突增 2×+，或混合 GDN/Attn 解码单并发即 >50 ms** | 核对 `cudagraph_mode` 是否为 `PIECEWISE`、`max(cudagraph_capture_sizes)` 是否 `< max_num_seqs × (1 + num_speculative_tokens)`，以及 `TASK_QUEUE_ENABLE` 与机内 HCCS 拓扑 | **MTP 放大有效批大小跌回全 Eager / `PIECEWISE` 碎片图 Launch-bound** | **L2**：先将捕获档位扩至 `>= B×(1+k)`，再切 `FULL_DECODE_ONLY`（910B1 实测降 5.6×），并核对 D 端关 APC 与取消误设 `HCCL_INTRA_ROCE_ENABLE=1`。见 [Ascend 910B 1P1D 解码全图与 HCCS](../wiki/inference/npu-ascend-vllm-pd-decode-graph-and-hccs.md) |
 
 ## 2. 二分排查步骤
 
@@ -74,7 +80,7 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 ## 3. 常见误判清单
 - **只看 `nvidia-smi` 的 GPU-Util**：该指标反映“一段时间内有 kernel 在跑的比例”，哪怕只有 1 个极小 kernel 或通信等待也能显示 90%+，必须看 Nsight 的 SM Active / Tensor Active / DRAM Throughput。
 - **单并发测 TPOT 下结论**：低并发下最容易被 CPU launch 或权重读带宽主导，与高并发稳态瓶颈完全不同。
-- **忽略 Prefix Cache 命中导致的测试失真**：压测重复 Prompt 若未区分冷/热缓存，会把 Prefill 延迟测得虚低。
+- **忽略 Prefix Cache 命中导致的测试失真**：压测重复 Prompt 若未区分冷/热缓存，会把 Prefill 延迟测得虚低；在 1P1D 分离架构的 Decode 节点上，若未显式关闭 APC（`--no-enable-prefix-caching`）且未做请求级盐隔离，长上下文实测 KV 占用率可被虚压至 `~13%`，彻底掩盖真实容量墙与排队 TTFT（详见 [Ascend 910B 1P1D 解码全图与 HCCS](../wiki/inference/npu-ascend-vllm-pd-decode-graph-and-hccs.md)）。
 - **凭孤立 GEMM 微基准盲上低精度量化**：在多引擎流水重叠的异构管线（如 SM + NVDEC + NVENC + CPU 并跑）中，即便 MXFP8 孤立算力达 BF16 的 `2.64×`，端到端增益也可能 `< 2%` 却把精度误差放大数倍；务必先做同口径端到端单变量 A/B。
 - **把 CUDA trace 多流累计通信时间直接相加当成暴露等待，或无视 Amdahl 上限 $1/(1-f)$ 优化微占比算子**：在 8 卡 NVLink FSDP2 实测中，异步重叠良好的 `all-gather` 经全块保留权重反而无收益/变慢（`−3.84%` / `−17.56%`），微占比的 MoE 窄键 `uint8` 稳定路由排序亦难在整步兑现收益；必须按单卡独占时间排序并以完整步同卡配对裁决（详见 [FSDP2 选择性重算与可扩展显存段](../wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) 与 [8×GB300 训练消融](../cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md)）。
 - **在非关键路径微核或满载卡次流上硬压耗时，或未对照纯 BF16 基准误判量化掉点**：昇腾 910B3 实证非关键路径 `unpack_vq` 提速 `1.26×` 端到端反 `+0.012 s`、满载卡次流并发 Audio/Video VAE 致 Audio 慢 `12.4×`；评估扩散量化精度时应同时对照纯 BF16 参考（避免把原 W8A8/INT8-QK 基线已有偏移误算成新算子退化）。
@@ -91,3 +97,13 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 | 条件重叠后卡死/峰值增加 | 查两支权重/工作区同时驻留和跨rank collective次序 | 不以“独立组”保证无死锁；联合重叠收益只留[案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)，默认关闭 |
 
 模型build/load/quantize计数与CPU master身份、输出帧数、真实后端kernel必须可观测；技术/逐位/抽帧/人工口型听音独立验收。native-stream组件、离线保存、在线inference、HTTP至轮询完成分别计时，不相加重叠区段、不把跨节点历史提升全归一个开关。外部任务污染后的旧数据保留但不用来认定收益。
+
+## 5. Ascend 算子开发与测量排障分流
+
+| 症状 | 下一检查项 | 参考 |
+|---|---|---|
+| 融合核更少却慢于已有优化 | 冻结当前两核/子图控制，区分producer、第一消费者和完整请求 | [数值与消费者合同](../wiki/inference/npu-ascend-operator-numerics-and-async-contracts.md) |
+| 热缓存快、真实模型无收益 | 对齐缓存轨迹、准备成本、权重所有权和必要offload，不把冲洗当整网 | [GEMM布局与分派](../wiki/inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) |
+| 换M/行位置或图复用后静默差异 | 检查完整有效token、原生投影舍入、Ready/Free和下一epoch重写 | [图与生命周期案例](../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md) |
+| Cube busy高或MTE活动大却有差额 | 核对实际运算量、端点、同窗时钟与重叠；未定位差额保持未知 | [测量与证据](../wiki/system/npu-performance-measurement-and-evidence.md) |
+| load通过但模型首调用失败 | 在最终路径完成注册/身份预检，再执行代表性native launch | [工具边界案例](../cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md) |
