@@ -21,7 +21,7 @@
 | 硬件档案卡 | 类别 | `chip` 标签 | 互联重点 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
 | [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限） | `verified` |
-| [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE | `seed` |
+| [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE，已补 CANN 9.2.1 局部 W8A8 GEMM 与频率观测实测 | `seed` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
 | [Intel x86_64 Family 6 Model 173（264 vCPU Host）](wiki/hardware/cpu-x86-intel-f6m173.md) | CPU | `x86`, `intel-f6m173` | 单卡 / PCIe / 6 NUMA，区分可见 CPU 与 cgroup 配额 | `seed` |
@@ -59,6 +59,8 @@
 ## L3 算子、量化与底层实现级（细粒度：Kernel、精度、零拷贝）
 
 ### 推理优化（Inference · L3）
+- [Ascend 三平台 W8A8 GEMM 的布局、动态 M 与整网收益边界](wiki/inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) — `verified`（限已测五类 N/K） · `chip: 910b, 910c` · 910B1/910B3/910C 静态 NZ 权重与动态 M 边界、92 API 回放全正 vs 整网负例与 `5.39 GiB` 权重成本、UB `196,608 B` 越界与热缓存冲洗反例。
+- [Ascend 融合算子的数值合同、真实消费者与异步生命周期边界](wiki/inference/npu-ascend-operator-numerics-and-async-contracts.md) — `verified` · `chip: 910b, 910c` · 量化舍入与真实消费者绑定、非默认流 Ready/Free/重写生命周期、图捕获分层验收与七节点单核反慢 `6.69%/9.91%` 反例。
 - [Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) — `verified` · `chip: 910b` · 双模式 8b/7b INT8-PV + K-4096 尺度共享、任意尾块 `0..4095` 魔数掩码与 `<=262K` 全形状泛化、Ascend C UB 错位/`PIPE_V` 投毒单测法（含 128 KB `L0C` 交错 `+39.4%`、融合 QKV `-2.4%` 与非关键路径反例）。
 - [混合 GDN/Attention 推理的 ReplaySSM Decode 与 launch 形状](wiki/inference/gpu-gdn-replayssm-decode.md) — `verified` · `chip: gb300` · 窗口对齐、稳态与排空热点、小 batch launch 精度回滚。
 - [扩散模型packed通信对齐与分片输出](wiki/inference/diffusion-packed-communication-and-sharded-output.md) — `verified`限5090指定范围；910B迁移为`hypothesis` · 字节对齐同机A/B、局部预测后聚合、CTA/FP8小块归约无收益边界。
@@ -74,6 +76,7 @@
 ## Host CPU、内存、OS 内核与底层原理（`wiki/system/` & `wiki/concepts/`）
 
 ### Host CPU / 内存 / OS 内核 / 工具（`wiki/system/`）
+- [Ascend 性能测量、工具边界与重叠诊断反例](wiki/system/npu-performance-measurement-and-evidence.md) — `verified` · `chip: 910b, 910c` · `Event.elapsed_time` 计时污染、910B3 `1600/1800 MHz` vs 910C `1850 MHz` 频率口径、Cube busy ≠ 有效算力、AIV 重叠消融反例与工具静默 `0` 样本故障。
 - [FSDP2 选择性激活重算、块级参数保留与 CUDA 可扩展显存段调优边界](wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) — `verified`（限单变量/Profiler实证项） · `chip: gb300, 5090` · 变长高水位 `expandable_segments:True` 消除重试风暴（20B `3.96%→33.35%`、13B `13.80%→36.44%`）、Dense `matmul` 与 MoE 隔层/`aten._grouped_mm.default` SAC 边界、与 5090 配额重试分界，及窄专家/NVLink 保留权重/FP32 Router 合并反例。
 - [Blackwell SM103 上 FlashAttention-4 非 128 对齐头宽反向修复与精度护栏](wiki/system/gpu-sm103-fa4-head-dim-alignment.md) — `verified`（算子级修复与精度对拍） · `chip: gb300` · 修复 `SM103 + BF16 + flash-attn-4 4.0.0b24` `head_dim=120` 反向 CuTe 谓词报错：反向 128 维补齐 + 显式 `softmax_scale=1/sqrt(120)` + 梯度裁回（可选 Triton 逐位等价拷贝），注明与端到端联合收益边界。
 - [Linux 音视频推理的本地运行时与原生 CPU 准备](wiki/system/os-local-runtime-and-native-preprocessing.md) — `verified` · `chip: 5090, x86, intel-f6m173` · 隔离 PRoot 系统调用跟踪开销（`27.48→8.52 s`）、轻量解析延迟导入框架（`25.6→0.2 s`）与单纯依赖本地化/降并发无收益边界。
@@ -94,9 +97,3 @@
 - [统一基线与 Profiling 探测包（`probes/README.md`）](probes/README.md) — GPU + NPU + Host CPU/NUMA/OS 全栈指纹、短窗口 Nsight/msprof 清单、DataLoader 二分脚本。
 - 全栈精确筛选：`python scripts/query_kb.py --help`
 - 结构与溯源校验：`python scripts/check_kb.py`
-
-## 本地融合增量（2026-12-11）
-
-- [Ascend融合算子的数值合同、真实消费者与无收益边界：可复用方法](wiki/inference/npu-ascend-operator-numerics-and-async-contracts.md) — 历史实测范围、负例与来源分开；对应L4由案例总表路由。
-- [Ascend三平台W8A8 GEMM的布局、动态M与整网收益边界：可复用方法](wiki/inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) — 历史实测范围、负例与来源分开；对应L4由案例总表路由。
-- [Ascend性能测量、工具边界与重叠诊断反例：可复用方法](wiki/system/npu-performance-measurement-and-evidence.md) — 历史实测范围、负例与来源分开；对应L4由案例总表路由。

@@ -1,5 +1,5 @@
 ---
-title: "Ascend性能测量、工具边界与重叠诊断反例：可复用方法"
+title: "Ascend 性能测量、工具边界与重叠诊断反例"
 domain: system
 granularity: L2
 accelerator: npu
@@ -16,9 +16,9 @@ sources:
   - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
 ---
 
-# Ascend性能测量、工具边界与重叠诊断反例：可复用方法
+# Ascend 性能测量、工具边界与重叠诊断反例
 
-> 本页verified仅限关联历史单变量/诊断观测，不授未测形状、跨架构或当前设备资格；原件未随参考库完整公开。
+> 适用范围：本页 `verified` 仅限关联案例中 910B3 / 910C 的观测窗口与工具故障边界，跨硬件指标名与频率行为不可直接迁移。
 
 ## 一句话结论
 
@@ -48,7 +48,8 @@ sources:
 
 ### 无明显收益
 
-EXP-045冲突比例下降但API更慢。EXP-326约4.2ms Vector活动仅对应约0.12ms的诊断净变化；EXP-328去中间退休仅数微秒变化，未解释约0.93ms差额。
+- **代理指标改善不等于端到端变快**：银行/资源冲突比例由 `22.18%` 降至 `18.64%`，但纯 task 与无 Event 同步 API 反而变慢（EXP-045）。
+- **重叠区间活动时长不是可回收尾部**：AIV Vector 活动约 `4.2 ms`，去除对应必要输出的诊断版 API 仅缩短约 `0.12 ms`（说明绝大部分已被重叠隐藏，EXP-326）；去掉中间 C0 退休同步的同库配对净差仅 `0.443 / 3.645 / 2.962 µs`，否决其解释约 `0.93 ms` 差额的主因假设（EXP-328）。
 
 ### 负优化与副作用
 
@@ -60,5 +61,7 @@ EXP-045冲突比例下降但API更慢。EXP-326约4.2ms Vector活动仅对应约
 
 ## 实证与来源
 
-- [历史案例](../../cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md)
-- [脱敏证据摘要](../../raw/2026-12-11-ascend-measurement-evidence.md)
+- 关联硬件卡：[Ascend 910B 硬件约束档案](../hardware/ascend-910b.md) · [Ascend 910C 硬件约束档案](../hardware/ascend-910c.md)
+- 关联排查与容量页：[推理延迟与吞吐排查决策树](../../playbooks/inference-triage.md) · [Host CPU、内存与 OS 排查决策树](../../playbooks/host-os-triage.md) · [扩散链路的容量边界与测量归因](../inference/diffusion-capacity-and-measurement.md)
+- 实证案例：[Ascend 性能测量、工具边界与重叠诊断反例](../../cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md)
+- 脱敏证据摘要：[measurement 证据摘要](../../raw/2026-12-11-ascend-measurement-evidence.md)

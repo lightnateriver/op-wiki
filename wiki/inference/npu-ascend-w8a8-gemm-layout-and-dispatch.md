@@ -1,5 +1,5 @@
 ---
-title: "Ascend三平台W8A8 GEMM的布局、动态M与整网收益边界：可复用方法"
+title: "Ascend 三平台 W8A8 GEMM 的布局、动态 M 与整网收益边界"
 domain: inference
 granularity: L3
 accelerator: npu
@@ -16,9 +16,9 @@ sources:
   - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
 ---
 
-# Ascend三平台W8A8 GEMM的布局、动态M与整网收益边界：可复用方法
+# Ascend 三平台 W8A8 GEMM 的布局、动态 M 与整网收益边界
 
-> 本页verified仅限关联历史单变量/诊断观测，不授未测形状、跨架构或当前设备资格；原件未随参考库完整公开。
+> 适用范围：本页 `verified` 仅限关联案例中 910B1 / 910B3 / 910C 已测五类 N/K 与固定合同范围，未测形状与跨架构迁移按 `hypothesis` 处理。
 
 ## 一句话结论
 
@@ -52,9 +52,8 @@ INT8 ND输入、静态INT8 NZ权重、FP32通道与token scale，INT32累加后�
 
 ### 负优化与副作用
 
-单AIV的资源和数值正确仍未过通用替换联合门。引用其他架构UB容量可造成真实越界；本地一次实际预算196608B，不能从地址置换证明推断资源可执行。修改scale顺序或为回避小M误差更换oracle会改变合同。
-
-原库原生量化MatMul合并QKV的负例继续保留；当前自定义NZ内核/缓存/分派属于不同实现组合，未单拆的合并权重收益只留案例。
+- **单 AIV 通用替换未过联合门 & 跨架构 UB 容量误判越界**：单 AIV 资源与数值通过仍未过 9-M 通用替换联合门（EXP-310）；按其他架构放行的 `230,656 B` 局部缓冲在实测 `196,608 B` UB 平台直接越界（EXP-272），不能从静态地址置换证明推断资源可执行。修改 scale 乘法顺序或为回避小 M 误差更换 oracle 会破坏数值合同。
+- **与旧路线合并 QKV 负例的场景分界**：原库 910B3 原生 `QuantBatchMatmulV3` 路线合并 QKV 的负例继续保留（见 [Ascend 910B 稠密 INT8-PV 与算子开发](npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md)）；当前自定义 NZ 内核/缓存/分派属于不同实现组合，未单拆的合并权重整网收益只留案例。
 
 ## 验证方式与观测指标（How to verify）
 
@@ -62,5 +61,7 @@ INT8 ND输入、静态INT8 NZ权重、FP32通道与token scale，INT32累加后�
 
 ## 实证与来源
 
-- [历史案例](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md)
-- [脱敏证据摘要](../../raw/2026-12-11-ascend-gemm-evidence.md)
+- 关联硬件卡：[Ascend 910B 硬件约束档案](../hardware/ascend-910b.md) · [Ascend 910C 硬件约束档案](../hardware/ascend-910c.md)
+- 关联技术页：[Ascend 910B 稠密 INT8-PV Attention 与 Ascend C 算子开发](npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) · [Ascend 融合算子数值合同与生命周期](npu-ascend-operator-numerics-and-async-contracts.md) · [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md)
+- 实证案例：[Ascend 三平台 W8A8 GEMM 实证](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md)
+- 脱敏证据摘要：[gemm 证据摘要](../../raw/2026-12-11-ascend-gemm-evidence.md)

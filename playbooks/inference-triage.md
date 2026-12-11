@@ -18,6 +18,9 @@ sources:
   - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
   - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
   - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
+  - cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md
+  - cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md
+  - cases/2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -88,7 +91,7 @@ GPU 用 Nsight Systems（`nsys`），昇腾 NPU 用 `msprof` / `torch_npu.profil
 
 模型build/load/quantize计数与CPU master身份、输出帧数、真实后端kernel必须可观测；技术/逐位/抽帧/人工口型听音独立验收。native-stream组件、离线保存、在线inference、HTTP至轮询完成分别计时，不相加重叠区段、不把跨节点历史提升全归一个开关。外部任务污染后的旧数据保留但不用来认定收益。
 
-## 算子开发增量分流（2026-12-11）
+## 5. Ascend 算子开发与测量排障分流
 
 | 症状 | 下一检查项 | 参考 |
 |---|---|---|

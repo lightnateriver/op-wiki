@@ -14,6 +14,7 @@ sources:
   - cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md
   - cases/2026-12-08-cpu-video-qc-pipeline-ablation.md
   - cases/2026-12-08-rtx5090-av-pipeline-ablation.md
+  - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
   - cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md
   - cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md
 ---
@@ -77,4 +78,4 @@ sources:
 5. **parent或wrapper退出但卡未释放** → 核对完整子进程树、八rank、编码器子进程及CPU master/PSS；无RSS zombie与真正持有内存的活进程分开。外部任务占用时不强求全机归零，更不清他人进程；共享宿主机若遇外部容器发送 `SIGTERM` 中断长时压测，须如实标明中断点与步级数据，严禁拼凑或混入稳态端到端中位数。
 6. **采样无异常但仍OOM** → 10秒HBM/RSS或30秒PSS可能遗漏瞬时申请；以allocator高水位和首异常rank/阶段/申请量补证。使用已有单实例采样，不为每case另起监控或反复重载同模型。
 
-上述条目为内存与生命周期观测方法，不替代 Host NUMA、cgroup、PRoot 或 OS 调参消融；原有相关规则保持。证据与例外见[扩散容量与测量](../wiki/inference/diffusion-capacity-and-measurement.md)及[总案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。
+上述条目为内存与生命周期观测方法，不替代 Host NUMA、cgroup、PRoot 或 OS 调参消融；原有相关规则保持。证据与例外见 [扩散容量与测量](../wiki/inference/diffusion-capacity-and-measurement.md)、[Ascend 性能测量与工具边界](../wiki/system/npu-performance-measurement-and-evidence.md) 及 [总案例](../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md)。

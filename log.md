@@ -2,6 +2,8 @@
 
 > 每次执行 `kb-harvest`、`kb-ingest`、`kb-lint` 或手动重大重构后，在顶部按倒序追加一行记录。
 
+- **2026-12-11** `[reconcile]` 脱敏并收敛合入 PR #2（`a48893f`）：泛化 910C 特定环境配置编号并同步更新 `raw/` 对应 SHA256 哈希；将 `index.md`、`cases/index.md`、`log.md` 文末新增块归位至标准分层路由、10 列总表与顶部倒序日志；把 `ascend-910b.md`、`ascend-910c.md`、`diffusion-capacity-and-measurement.md` 的文末补充并入标准章节并补齐 `single-card` 互联与 `sources`；清理 4 篇案例空标题，优化 3 篇新页标题/自解释表述，并打通与存量 910B 算子/SP 文档及 `host-os-triage.md` 的双向互链。
+- **2026-12-11** `[harvest]` 沉淀 Ascend 910B1/910B3/910C 算子数值合同、三平台 W8A8 GEMM 边界、图捕获/异步生命周期与性能测量反例（PR #2）：新增 4 篇 L4 案例、3 篇技术页（`npu-ascend-w8a8-gemm-layout-and-dispatch.md`、`npu-ascend-operator-numerics-and-async-contracts.md`、`npu-performance-measurement-and-evidence.md`）与 5 份 `raw/` 脱敏证据摘要/登记（覆盖 `LK-001`–`LK-024`）；增量更新 `ascend-910b.md`、`ascend-910c.md`（保持 `seed`）、`diffusion-capacity-and-measurement.md` 与 `playbooks/inference-triage.md`，明确保留 GEMM 整网负例、`5.39 GiB` 权重成本、UB `196,608 B` 越界、频率/PMU 边界与工具静默失败记录。
 - **2026-12-09** `[reconcile]` 合并 `harvest/2026-12-09-ascend-910b3-dit-kernels-generalization`（`15144be`）至 `main`（基于 `0d90057`）：无语义冲突，仅消解 `cases/index.md`、`log.md`、`playbooks/inference-triage.md` 与 `playbooks/host-os-triage.md` 4 处并行追加行，完整保留 GB300 FSDP2 训练与 Ascend 910B3 算子/推理双侧结论与 `sources`，`check_kb.py` 零报错通过。
 - **2026-12-09** `[harvest]` 沉淀 8×Ascend 910B3 多模态音视频扩散两轮全链路优化、Ascend C 算子开发与 40 组全形状泛化经验（基于 `origin/main @ 0b75441`）：复用并增量升级 `wiki/hardware/ascend-910b.md`（910B3 升格 `verified`，保留子型号边界）；新增 L3 `wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md`（双模式 INT8-PV、K-4096、任意尾块 `0..4095` 魔数掩码、`<=262K` 上限与 Ascend C UB/`PIPE_V` 投毒单测铁律）与 L2 `wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md`（Scale 尾打包消 2,000 次 A2A、`(2,3,2)` 流水、双池 `lag=0/lag>=1` 限流与分级常驻）；新增 2 篇 L4 案例（全链路消融与全形状泛化 + 稠密屋顶线与 10 类 `no-gain`/回滚专案）；增量反哺 `video-encode-codec-and-x264-pareto.md`（ARM64 在线封装场景分界）、`diffusion-capacity-and-measurement.md`、`diffusion-packed-communication-and-sharded-output.md` 及推理/Host 两棵 L0 排查树，剔除内部评测网页/凭证/业务胶水噪音。
 - **2026-12-09** `[harvest]` 收割 8×GB300（SM103，2 节点 × 4 卡单 NVLink 域）FSDP2 多模态音视频 Dense/MoE DiT 训练优化经验：复用并增量更新 [NVIDIA GB300 硬件约束档案](wiki/hardware/nvidia-gb300.md)（不新建重复硬件卡）；新增 1 篇 L4 四桶总案例（`cases/2026-12-09-gb300-fsdp2-moe-dit-training-ablation.md`，含单变量消融、13B/20B/30B 四场景联合总表与 8 项无收益/OOM/失败回滚边界）及 2 篇单变量/Profiler 实证技术页（`wiki/system/gpu-fsdp2-sac-and-expandable-segments.md`、`wiki/system/gpu-sm103-fa4-head-dim-alignment.md`）；建立 RTX 5090 配额重试 vs GB300 变长碎片重试场景分界，反哺 `playbooks/host-os-triage.md` 与 `playbooks/inference-triage.md`，并剔除内部项目代号、基准适配补丁与胶水脚本噪音。
@@ -23,10 +25,3 @@
 - **2026-12-08** `[upgrade]` 完成 4 项轻量加固：新增 `model_arch` 字段与零依赖筛选 CLI `scripts/query_kb.py`；在 `scripts/check_kb.py` 增加 `verified` 溯源防幻觉门禁；在 `kb-harvest` 与 `README.md` 固化两阶段交接（防长会话 Context Rot）万能 Prompt；新增 `probes/` 统一基线探测包与 `.github/workflows/lint.yml` CI。
 - **2026-12-08** `[upgrade]` 补齐专项多步优化收割与无收益反哺闭环：新增 `.agents/skills/kb-harvest/SKILL.md`、支持 `outcome: no-gain` 与多步消融/无收益模板、补充脱敏与多机 `git pull --rebase` 红线，并升级 `scripts/check_kb.py`。
 - **2026-12-08** `[init]` 初始化 `op-wiki` 知识库骨架：建立 L0–L4 分层目录、约束规则（`AGENTS.md` + `.agents/rules/` + `.agents/skills/`）、4 套文档模板、2 份种子诊断 Playbook 与结构校验脚本 `scripts/check_kb.py`。
-
-## 2026-12-11：本地算子经验融合
-
-- 基于固定上游提交17574b343b00dafc9b2bc7bdc0ec5edeb14619b8，保留原有来源和适用边界。
-- 新增4个历史案例、3个技术页、4份脱敏证据摘要及来源登记，覆盖LK-001至LK-024。
-- 补充910B/910C硬件页、推理排障与扩散容量页；910C整体seed状态不升级。
-- 明确保留GEMM整网负例、未完成格、缓存空间成本、频率/PMU边界和工具错误；没有新设备运行或默认版本变更。

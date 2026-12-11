@@ -1,5 +1,5 @@
 ---
-title: "Ascend融合算子的数值合同、真实消费者与无收益边界：可复用方法"
+title: "Ascend 融合算子的数值合同、真实消费者与异步生命周期边界"
 domain: inference
 granularity: L3
 accelerator: npu
@@ -17,9 +17,9 @@ sources:
   - cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md
 ---
 
-# Ascend融合算子的数值合同、真实消费者与无收益边界：可复用方法
+# Ascend 融合算子的数值合同、真实消费者与异步生命周期边界
 
-> 本页verified仅限关联历史单变量/诊断观测，不授未测形状、跨架构或当前设备资格；原件未随参考库完整公开。
+> 适用范围：本页 `verified` 仅限关联案例中已测的单变量/诊断范围，未测形状与跨架构迁移按 `hypothesis` 处理。
 
 ## 一句话结论
 
@@ -48,11 +48,13 @@ sources:
 
 ### 无明显收益
 
-EXP-055的组件同步API约降时57%，完整attention链却近持平；EXP-176的两代表输入all/none组合收益不能分摊为某个融合核收益。
+- **局部组件提速被完整链稀释**：输出转换同步 API 两窗约降时 `57%`，但接入完整 Attention 链后实测 `84.877627 → 84.947133 ms` 近持平（微负，EXP-055）；
+- **整网组合收益不可倒推单核归因**：两代表输入 `all/none` 组合配对降时约 `4.55% / 4.36%`，不能分摊为其中单个融合核的独立收益（EXP-176）。
 
 ### 负优化与副作用
 
-EXP-026七节点单核严格通过但比已有两核device慢6.69%、同步wall慢9.91%。更早的原生链不是当前增量分母。EXP-144/145提示改变M/全局行位置后局部采样通过仍可能最终字节失败；遗漏DMA依赖、图复用等待或容量证明均不可用性能掩盖。
+- **过度融合反慢于既有最优双核**：七节点单核融合虽然数值严格通过，但相对已有两核优化版 device 反慢 **`6.69%`**、同步 wall 反慢 **`9.91%`**（EXP-026）；不得改用更早的未优化原生链作分母领取增量。
+- **改 `M` / 全局行位置后局部抽样漏检**：尾部抽样通过仍可能在原生投影的最终字节验收失败（EXP-144/145）；遗漏 DMA 依赖、图复用等待或图捕获容量证明均不可用性能掩盖。
 
 ## 验证方式与观测指标（How to verify）
 
@@ -60,6 +62,7 @@ EXP-026七节点单核严格通过但比已有两核device慢6.69%、同步wall�
 
 ## 实证与来源
 
-- [历史案例](../../cases/2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md)
-- [历史案例](../../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md)
-- [脱敏证据摘要](../../raw/2026-12-11-ascend-fusion-evidence.md)
+- 关联硬件卡：[Ascend 910B 硬件约束档案](../hardware/ascend-910b.md) · [Ascend 910C 硬件约束档案](../hardware/ascend-910c.md)
+- 关联技术页：[Ascend 910B 稠密 INT8-PV Attention 与 Ascend C 算子开发](npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) · [Ascend NPU SP 量化 All-to-All 流水与显存治理](npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) · [Ascend 三平台 W8A8 GEMM 布局与分派](npu-ascend-w8a8-gemm-layout-and-dispatch.md)
+- 实证案例：[融合算子数值与消费者消融](../../cases/2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md) · [图捕获、目标布局与异步生命周期分层验收](../../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md)
+- 脱敏证据摘要：[fusion 证据摘要](../../raw/2026-12-11-ascend-fusion-evidence.md) · [graph 证据摘要](../../raw/2026-12-11-ascend-graph-evidence.md)

@@ -76,7 +76,7 @@ sources:
 
 ## 实证案例与关联条目
 - 关联硬件卡：[Ascend 910B 硬件约束档案](../hardware/ascend-910b.md)
-- 关联算子页：[Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md)
+- 关联算子页：[Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) · [Ascend 融合算子数值合同与异步生命周期边界](npu-ascend-operator-numerics-and-async-contracts.md) · [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md)
 - 关联跨硬件扩散页：[扩散链路的容量边界、条件缓存与测量归因](diffusion-capacity-and-measurement.md) · [扩散模型 packed 通信对齐与分片输出](diffusion-packed-communication-and-sharded-output.md)
 - L0 排查树：[推理延迟与吞吐排查决策树](../../playbooks/inference-triage.md) · [Host CPU/内存/NUMA/OS 排查决策树](../../playbooks/host-os-triage.md)
 - 实证案例：[8×Ascend 910B3 多模态音视频扩散推理全链路消融与全形状泛化复盘](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md) · [8×Ascend 910B3 长序列稠密扩散屋顶线与无收益/回滚尝试复盘](../../cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md)
