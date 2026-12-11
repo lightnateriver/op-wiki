@@ -21,7 +21,7 @@
 | 硬件档案卡 | 类别 | `chip` 标签 | 互联重点 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
 | [Ascend 910B 硬件约束档案](wiki/hardware/ascend-910b.md) | NPU | `910b` | HCCS / RoCE（910B3 实测 128 KB L0C 墙、UB 错位/`PIPE_V`、双池 OOM 与 `262K` 上限） | `verified` |
-| [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE（Atlas A3 实测 `HCCL_OP_EXPANSION_MODE` 枚举、`enable_fused_mc2=3`、SuperKernel 桶裁剪与 GDN 异步 H2D 环缓冲） | `verified` |
+| [Ascend 910C 硬件约束档案](wiki/hardware/ascend-910c.md) | NPU | `910c` | HCCS / RoCE（Atlas A3 实测 `HCCL_OP_EXPANSION_MODE` 分界、`MC2=3` 与 `early_eos`、SuperKernel 桶裁剪、GDN 16-slot 环、`W8A8_NZ` 分界、`prof-r3` `WAIT% 3.35%` 与 `1P+1D` Mooncake PD） | `verified` |
 | [Ascend 950 硬件约束档案](wiki/hardware/ascend-950.md) | NPU | `950` | HCCS / RoCE | `seed` |
 | [NVIDIA RTX 5090 硬件约束档案](wiki/hardware/nvidia-5090.md) | GPU | `5090` | 单卡 / PCIe（无 NVLink，32GB，实测 `sm_120` 精度/NVDEC 拐点） | `verified` |
 | [Intel x86_64 Family 6 Model 173（264 vCPU Host）](wiki/hardware/cpu-x86-intel-f6m173.md) | CPU | `x86`, `intel-f6m173` | 单卡 / PCIe / 6 NUMA，区分可见 CPU 与 cgroup 配额 | `seed` |
@@ -49,6 +49,7 @@
 - [多模态 HTTP 服务的请求准入、前缀容量与 CUDA Graph 档位](wiki/inference/serving-admission-prefix-and-cuda-graph.md) — `verified` · `chip: gb300` · 固定补队、共享/零命中容量分界、真实调度形状和尾延迟。
 - [扩散链路的容量边界、条件缓存与测量归因](wiki/inference/diffusion-capacity-and-measurement.md) — `verified`限指定单变量/Profiler证据 · `chip: 5090, 910b` · SP前OOM、FP16存储、组件/整网分母、真实累加策略和请求排空；联合配方只留L4。
 - [语音解码常驻的启动检查、缓存边界与批次稳定性](wiki/inference/resident-decoding-and-batch-stability.md) — `verified` · `chip: 5090, x86, intel-f6m173` · vLLM 常驻服务启动期健康检查（热态检查 `10.8→0.03 s`）、分区编码缓存清理、编译缓存同键漂移、`batch_invariant` 权衡与低余量 OOM 退避反例。
+- [vLLM Recipes Agent API 与跨硬件配方实证校准](wiki/inference/vllm-recipes-api-and-cross-hardware-verification.md) — `verified` · `chip: 910c, 910b, 950, b300, gb300, h100` · `recipes.vllm.ai` `llms.txt`/`.md`/`.json` 接口与 `Qwen4-35B-A3B` 跨平台校准边界（NVIDIA/AMD `MTP=3 + nvfp4` vs Ascend 910C `DP2xTP1+EP2, MTP=1, MB=4096, MC2=3, S6` 及 `cudagraph_capture_sizes` 截断坑）。
 
 ### 数据管线优化（Data Pipeline · L2）
 - [CPU 视频质检的槽位调度、编码尾段与准入诊断](wiki/data-pipeline/cpu-video-qc-slot-scheduling.md) — `verified` · `chip: x86, xeon-8378c` · 同机批次排序缩短编码封装 7.47%，区分冷 PTS、内存预留和编码排空。
@@ -77,6 +78,7 @@
 - [FSDP2 选择性激活重算、块级参数保留与 CUDA 可扩展显存段调优边界](wiki/system/gpu-fsdp2-sac-and-expandable-segments.md) — `verified`（限单变量/Profiler实证项） · `chip: gb300, 5090` · 变长高水位 `expandable_segments:True` 消除重试风暴（20B `3.96%→33.35%`、13B `13.80%→36.44%`）、Dense `matmul` 与 MoE 隔层/`aten._grouped_mm.default` SAC 边界、与 5090 配额重试分界，及窄专家/NVLink 保留权重/FP32 Router 合并反例。
 - [Blackwell SM103 上 FlashAttention-4 非 128 对齐头宽反向修复与精度护栏](wiki/system/gpu-sm103-fa4-head-dim-alignment.md) — `verified`（算子级修复与精度对拍） · `chip: gb300` · 修复 `SM103 + BF16 + flash-attn-4 4.0.0b24` `head_dim=120` 反向 CuTe 谓词报错：反向 128 维补齐 + 显式 `softmax_scale=1/sqrt(120)` + 梯度裁回（可选 Triton 逐位等价拷贝），注明与端到端联合收益边界。
 - [Linux 音视频推理的本地运行时与原生 CPU 准备](wiki/system/os-local-runtime-and-native-preprocessing.md) — `verified` · `chip: 5090, x86, intel-f6m173` · 隔离 PRoot 系统调用跟踪开销（`27.48→8.52 s`）、轻量解析延迟导入框架（`25.6→0.2 s`）与单纯依赖本地化/降并发无收益边界。
+- [昇腾 CANN 官方推理配方、Profiling 工具链与 Agent Skills 生态导览](wiki/system/npu-ascend-official-ecosystem-and-agent-tooling.md) — `seed` · `chip: 910b, 910c, 950` · 梳理 `cann-recipes-infer`、`awesome-ascend-skills`、`Ascend/msprof` 与 CANNBot 仓群（`cannbot-skills`/`cannbot`/`cannbot-knowledge`/`cannbot-dsl`/`cann-bench`/`cannbot-sentry`）分工与跨代迁移边界。
 
 ### 底层硬原理（`wiki/concepts/`）
 - _（待沉淀：Roofline 与算术强度、Prefill Compute-bound vs Decode Memory-BW-bound、排队论与尾延迟等）_

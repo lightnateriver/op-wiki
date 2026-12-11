@@ -20,6 +20,8 @@ sources: []
 
 # 2×Ascend 910C 混合 GDN/MoE 35B-A3B 推理多轮消融、Profiling 与竞态修复复盘
 
+> **关联续篇**：`DP2xTP1+EP2`、LM Head 动态 per-channel `W8A8_NZ`（`S6`）、clean `prof-r3` 与 Atlas A3 `1P+1D` PD 冒烟复盘见 [Round 5 复盘案例](2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)。
+
 ## 背景与优化目标
 - **硬件与部署**：2×Ascend 910C（Atlas A3 双 Die，HCCS 互联，`DP1xTP2+EP`），W4A8 权重量化的 35B-A3B 混合架构 VLM（线性注意力 GDN + 稀疏注意力 QSA/Indexer + MoE FFN + Hyper-Connections mHC）。容器经核查 `cpu.stat` `nr_throttled=0`。
 - **评测口径**：
