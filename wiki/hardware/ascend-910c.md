@@ -11,6 +11,7 @@ tags: [hardware-profile, ascend, npu, 910c, atlas-a3]
 sources:
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md
+  - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md
 ---
 
 # Ascend 910C 硬件约束档案
@@ -32,13 +33,14 @@ sources:
   - **条件 B（`DP2xTP1+EP2` + `enable_fused_mc2=3` + `MTP1`）**：`AIV` 胜出，而 `AI_CPU` 在长上下文下反降 **`-9.7%`**。
 - **MoE 融合通信 `enable_fused_mc2`（EP=2 实测）**：
   - `enable_fused_mc2=3`（与 `=2`）显著优于 `=1`/关闭：单变量相对同卡 `S1_ref_s3` 长文本吞吐 `+17.02%`（`=2` 为 `+15.98%`）；相对同卡 `L0_stock` 短 `+4.53%` / 长 `+11.03%`；在 MTP1 锚点下 `=3` 较 `=2` 再胜 `+4.39%`。Round 5 `DP2xTP1+EP2` 下配合 `GDN_INDEX_RACE_FIX=1`（`D1`）相对 `B0` 提速 `decode_tput +5.65%` / `mixed_interference +13.23%` / `longctx_qsa(16K) +18.07%`。
-  - **互斥、平台与 `early_eos` 边界**：`enable_fused_mc2` 在 `ascend_config.py` / `shared_experts.py:280/756` 中会自动禁用共享专家融合（不可叠加）；开启 prefill-side MC2 硬性要求 `HCCL_BUFFSIZE>=1280`（否则初始化失败），且在 EP=2 下设 `1536` 实测反降（短 `-1.08%` / 长 `-0.82%`）；`DECODE_ONLY_MC2=1` 为 910B/A2 专属（`#24290`），在 A3 上会负优化；此外，混合架构在混合 16K chunked prefill（`ignore_eos=False`）下 `enable_fused_mc2=3` 实测出现 **`8.8%–26.5%`** `early_eos`（`MC2=0` 为 `0.00%`，独立 5 prompt `C=5` 为 `5/5` 连贯），长短混杂生成业务须验证早停率。
+  - **互斥、平台与 `early_eos` 边界**：`enable_fused_mc2` 在 `ascend_config.py` / `shared_experts.py:280/756` 中会自动禁用共享专家融合（不可叠加）；开启 prefill-side MC2 硬性要求 `HCCL_BUFFSIZE>=1280`（否则初始化失败），且在 EP=2 下设 `1536` 实测反降（短 `-1.08%` / 长 `-0.82%`）；`DECODE_ONLY_MC2=1` 为 910B/A2 专属（`#24290`），在 A3 上会负优化。此外，Round 6 二分隔离（`H6_b0_gdnfix_w8a8`：`MC2=0 + GDN_INDEX_RACE_FIX=1 + DENSE_W8A8=1` 全 4 档 QPS `early_eos 0.00%`）已定位混合 16K chunked prefill `early_eos` 的真正触发源为 `CANN MegaMoe (enable_fused_mc2=3)` 叠加 `MAX_NUM_BATCHED_TOKENS=4096`（`11.8%–23.5%` 早截断；R5 窗口亦见 `8.8%–26.5%`）；两条实证修复路径为：(a) 降至 **`MAX_NUM_BATCHED_TOKENS=2048`**（`D4_final`：`0.5/1.0/3.0 QPS` `0.00%`、`2.0 QPS` `2.94%`，且 `ITL P99` 降 **`-39%..-48%`**），或 (b) 显式开启 **`VLLM_ASCEND_QWEN4_DECODE_ONLY_MC2=1`**（`MB=2048` 全 4 档 QPS `0.00%` `early_eos`，Atlas A3 伴随 **`-7%..-12%`** 吞吐折衷）。
 - **Atlas A3 HDK `25.5.1` PD 分离（`1P+1D` Mooncake 冒烟实测）**：`ASCEND_ENABLE_USE_FABRIC_MEM=1` 可与 Mooncake 原生协同，暖态 D2D KV 传输实测 **`~58–73 GB/s`**；需设 `GBSA_PAGE_SIZE=128`（省略 `--block-size`）、两端一致 `kv_lease_duration=120`、`--no-enable-prefix-caching`、`engram dp_shared_memory=false`、`--network host`、Proxy `/healthcheck`，并省略 `--chat-template` 与 `--reasoning-parser` / `--tool-call-parser qwen4`。
 
 ## 4. 执行模型、图捕获与 Host 耦合特征
 - 重点跟踪 CANN / `torch_npu` / `vllm-ascend` 的图捕获（ACL Graph）、算子融合与异步下发特性迭代；同时核查配套 Host CPU（ARM64/x86）的 NUMA 绑核与 Tokenizer/调度进程是否成为新瓶颈。
 - **SuperKernel（`enable_static_kernel=true`）与捕获桶裁剪（含废弃参数陷阱）**：按捕获桶逐桶编译静态融合核，默认 7+ 桶（或叠加 MTP 13 桶）编译耗时 `>750–1200 s` 极易触发启动超时；裁剪捕获桶（如 `[1..32]` 5 decode + 5 prefill 桶，冷启动约 `15 min`）后，Round 1 单变量实测无 MTP 提速短 `+3.42%` / 长 `+7.08%`，叠加 MTP1 相对 `L4` 再提短 `+3.03%` / 长 `+5.66%`（TPOT 降 `-5.5%` / `-16.0%`）；Round 5 `DP2xTP1+EP2` 使用 `[1,2,4,8,12,16,32]` 同理稳定。**注意不要保留废弃字段 `cudagraph_capture_sizes`**，否则会静默截断 `decode_cudagraph_capture_request_sizes`。
-- **MTP 与 `max_num_batched_tokens` 边界**：910C 混合架构 `C=16` 下 `MTP=1` 稳定有效，而 `MTP=2/3 + index_share_for_mtp_iteration=true` 及 `MB=8192` 均会明显退化（`pos2 < 20%`，ITL P99 **`+56%`**，优先用 `MB=4096`）。
+- **MTP 与 `max_num_batched_tokens` 边界（含 Hybrid `ITL P99` 物理硬底）**：910C 混合架构 `C=16` 下 `MTP=1` 稳定有效，而 `MTP=2/3 + index_share_for_mtp_iteration=true` 及 `MB=8192` 均会明显退化（`pos2 < 20%`，ITL P99 **`+56%`**）。Round 6 `MB=1024/1536/2048/4096` 扫描进一步证实：**`MB=2048`** 为 Hybrid 帕累托最优点（压制 `MC2=3` 早停并降 `ITL P99` `-39%..-48%`）；`MB=1024` 因 4× 切分反噬 TTFT/TPOT；且整个 Hybrid chunked-prefill 扫描区间 `ITL P99` 始终落在 **`205.9–233.0 ms`**，低于 `200 ms` 的严格 `ITL P99` SLA 必须切换 PD 分离。
+- **Host 绑核与显存水位联合档位提示**：在 `DP2xTP1+EP2` 上将 `D2` 叠加 `enable_cpu_binding=true + GC_FREEZE=1 + SYNC_OPT=1 + gpu_memory_utilization=0.92`（KV `32.64 GiB`，`D3`）及 `MB=2048`（`D4_final`）属多配置联合档位，具体收益见 Round 6 案例；注意无 `MC2=3+MTP1` 场景中单测微补丁的耦合差异见 Round 1–4 案例。
 - **`gdn_attn_builder.py` 异步 H2D 锁页缓冲竞态（`GDN_INDEX_RACE_FIX=1`）**：`AscendGDNAttentionMetadataBuilder._copy_sequence_indices_to_device` 与 `AscendGDNHostMetadataBuilder._build_fused_metadata` 若使用单缓冲 pinned-CPU 张量，Step `T+1` 会在 Step `T` 的 `aclrtMemcpyAsync` 读完前覆写索引，导致长文本下 100% 触发 NPU `507035`（`GatherV3Base` 越界）崩溃；改为 16-slot pinned-CPU + device 环形缓冲可零主机同步彻底消除该竞态，从而安全解锁 `enable_fused_mc2=3`（`D1`）。
 - **Dual-DP 全并发预热约束**：`DP>=2` 基准测试必须以 **`>= max(C, dp_size*4)`** 的全目标并发预热，否则正式窗口会触发单次 `11.1 s` `ArgSort` rank 冷启动尖刺。
 - **Host 线程配比**：在确认容器 `nr_throttled=0` 后，2 卡部署将 `OMP_NUM_THREADS` 由 `8` 降至 `4` 可单变量提升长文本吞吐 `+3.88%` 并降低短文本 ITL P99 `-25.3%`（详见 [Host CPU/内存/OS 排查决策树](../../playbooks/host-os-triage.md)）。
@@ -50,5 +52,6 @@ sources:
 ## 6. 关联实证案例
 - [2×Ascend 910C 混合 GDN/MoE 35B-A3B 推理多轮消融、Profiling 与竞态修复复盘（Round 1–4）](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)
 - [2×Ascend 910C 混合 GDN/MoE 35B-A3B Round 5（DP2+S6+PD 冒烟）消融与边界复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)
+- [2×Ascend 910C 混合 GDN/MoE 35B-A3B Round 6（D3/D4_final、early_eos 根因与 SLA 边界）](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)
 - 精确筛选命令：`python scripts/query_kb.py --chip 910c`
 - 查无收益反例：`python scripts/query_kb.py --chip 910c --outcome no-gain`
