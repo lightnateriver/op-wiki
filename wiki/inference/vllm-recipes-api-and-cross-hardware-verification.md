@@ -15,6 +15,7 @@ tags: [vllm-recipes, llms-txt, cross-hardware, qwen4, mtp, cudagraph, ascend-910
 sources:
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md
+  - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md
 ---
 
 # vLLM Recipes Agent API 与跨硬件配方实证校准
@@ -37,12 +38,12 @@ sources:
 | 平台 / 芯片 | 对应配方 / 关键开关 | 实证状态 | 典型表现与要点 | 平台特有坑点 / 校准边界 |
 | :--- | :--- | :--- | :--- | :--- |
 | NVIDIA GPU (`b300 / gb300 / h100`) & AMD (`mi350x / mi355x`) | `VLLM_USE_RUST_FRONTEND=1`、`--kv-cache-dtype nvfp4`、`--attention-config.indexer_kv_dtype fp8`、`MTP=3 + index_share_for_mtp_iteration=true`、`--enable-prefix-caching` | `seed`（上游配方基准） | `b300` 默认 `FP8 + nvfp4 KV` 显著压缩 1M 上下文显存（约 8 GiB/1M），开启 Rust 前端与 3-token MTP | 属 NVIDIA/AMD 硬件路径，**不可直接当作 Ascend 910C 的 `verified` 配置照搬** |
-| Ascend NPU (`910c` Atlas A3 双 Die) | 上游 `a3_single_node` 预设为 `TP2+DP1, MTP=3, MB=8192, enable_shared_expert_dp=true, enable_fused_mc2=0`；**实证调优栈 `S6`** 改用 `DP2xTP1+EP2, OMP=4, MTP=1, MB=4096, SuperKernel [1,2,4,8,12,16,32], GDN_INDEX_RACE_FIX=1 + enable_fused_mc2=3 + W8A8_NZ LM Head` | `verified` | 相对 `S0_stock`（`DP1xTP2+EP2, MTP=0`）：`decode_tput +70.7%`（`233.68 -> 398.93 tok/s/c`）、`mixed_interference +57.2%`（`147.72 -> 232.15`）、clean `prof-r3` `WAIT% 66.7% -> 3.35%` | 1) `MTP=2/3 + index_share_for_mtp_iteration=true` 与 `MB=8192` 在 910C `C=16` 反退化；2) 废弃 `cudagraph_capture_sizes` 会静默截断新字段；3) `enable_fused_mc2=3` 需配合 16-slot GDN 环修复且在混合 16K chunked prefill 需监控 `early_eos` |
+| Ascend NPU (`910c` Atlas A3 双 Die) | 上游 `a3_single_node` 预设为 `TP2+DP1, MTP=3, MB=8192, enable_shared_expert_dp=true, enable_fused_mc2=0`；**实证调优栈 `S6`→`D4_final`** 改用 `DP2xTP1+EP2, OMP=4, MTP=1, MB=2048`（混合场景帕累托最优）, `SuperKernel [1,2,4,8,12,16,32], GDN_INDEX_RACE_FIX=1 + enable_fused_mc2=3 + W8A8_NZ LM Head + cpu_binding/GC_FREEZE/SYNC_OPT/gmu=0.92` | `verified` | `S6` 相对 `S0` `decode_tput +70.7%`、`prof-r3` `WAIT% 66.7% -> 3.35%`；Round 6 **`D4_final`（`MB=2048`）** 相对 `S0` `decode_tput +69.0%`（相对 `B0_mb2048` `+8.9%`），`mixed_interference +25.8%` / `longctx_qsa +31.1%` vs `B0_mb2048`（`ITL P99 -44.1%/-48.4%` vs `B0`），`0.5 QPS` `100%` 单请求 SLA 通过、MME `2168.88/2800`（`+1.16%` PASS） | 1) `MTP=2/3`、`MB=8192` 反退化，`MB=1024` 因 4× 切分反噬 TTFT/TPOT；2) `MC2=3 + MB=4096` 在混合 chunked prefill 现 `11.8%–23.5%` `early_eos`，须降 `MB=2048`（或 opt-in `VLLM_ASCEND_QWEN4_DECODE_ONLY_MC2=1` 折衷 `-7%..-12%` 吞吐）；3) Hybrid `ITL P99` 物理下界 `205.9–233.0 ms`，`<200 ms` 需 PD 分离 |
 
 ## 何时别用与无收益场景（When NOT to use / No-Gain）
 
 ### 无明显收益与跨平台误套（No-Gain / Regression）
-- **照搬 NVIDIA/AMD 的 `MTP=2/3 + index_share_for_mtp_iteration=true` 与 `MB=8192` 到 910C Hybrid `C=16`**：实测 `pos2 < 20%`、ITL P99 恶化 **`+56%`**（Round 1–4 亦实证 `MTP=2/3` 长文本吞吐分别 `-9.72% / -5.37%`，`MB=8192` 相对 `4096` 短 `-6.66%` / 长 `-11.14%`）。应降回 `MTP=1` + `MB=4096`。关联实证：[Round 5 复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)。
+- **照搬 NVIDIA/AMD 的 `MTP=2/3 + index_share_for_mtp_iteration=true` 与 `MB=8192` 到 910C Hybrid `C=16`**：实测 `pos2 < 20%`、ITL P99 恶化 **`+56%`**（Round 1–4 亦实证 `MTP=2/3` 长文本吞吐分别 `-9.72% / -5.37%`，`MB=8192` 相对 `4096` 短 `-6.66%` / 长 `-11.14%`）。应降回 `MTP=1` + `MB=2048`（混合场景帕累托最优，同时修复 `MC2=3` 早停并压低 `ITL P99`；过小至 `MB=1024` 会因 4× chunking 损伤 TTFT/TPOT）。关联实证：[Round 5 复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)、[Round 6 复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)。
 - **在 EP=2 下沿用 `enable_shared_expert_dp: true`**：Round 1–4 实测相对基线短 `-1.83%` / 长 `-1.32%`；且与 `enable_fused_mc2=3` 互斥。关联实证：[Round 1–4 复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)。
 - **忽略配方中废弃参数兼容与预热并发**：保留旧 `cudagraph_capture_sizes` 会静默钳制 `decode_cudagraph_capture_request_sizes`；Dual-DP 配置若未用 `>= max(C, dp_size*4)` 全并发预热，会出现单次 **`11.1 s`** `ArgSort` rank 冷启动尖刺。
 
@@ -56,5 +57,5 @@ sources:
 
 ## 实证案例与关联条目
 - 关联硬件卡：[Ascend 910C 硬件约束档案](../hardware/ascend-910c.md)
-- 正向与边界实证：[Round 1–4 消融复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)、[Round 5 消融复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)
+- 正向与边界实证：[Round 1–4 消融复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)、[Round 5 消融复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md)、[Round 6 收官复盘](../../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)
 - 外部接口：`https://recipes.vllm.ai/llms.txt`、`https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B`

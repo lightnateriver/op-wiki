@@ -21,7 +21,7 @@ sources:
 
 # 2×Ascend 910C 混合 GDN/MoE 35B-A3B Round 5（DP2+S6+PD 冒烟）消融与边界复盘
 
-> **续篇说明**：本案承接并独立于同双 Die `DP1xTP2+EP` 基线复盘 [Round 1–4 消融案例](2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)；两者分母与拓扑不同，均完整保留、互不覆盖。
+> **续篇说明**：本案承接并独立于同双 Die `DP1xTP2+EP` 基线复盘 [Round 1–4 消融案例](2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md)；两者分母与拓扑不同，均完整保留、互不覆盖。Round 6 进一步收官 `D3`/`D4_final`、`early_eos` 根因定性与 Hybrid `ITL P99` 物理边界，详见 [Round 6 复盘案例](2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md)。
 
 ## 背景与优化目标
 - **硬件与拓扑**：2×Ascend 910C（Atlas A3 Same-Die，HCCS 互联），从 `S0_stock`（`DP1xTP2+EP2, MTP=0`）切换并调优至 `DP2xTP1+EP2`（`OMP=4, MTP=1, MB=4096, SuperKernel [1,2,4,8,12,16,32]`）+ 2 项源码改动（`D1` GDN 16-slot 环缓冲 + `enable_fused_mc2=3`；`D2` 4 个 target+draft LM Head 动态 per-channel `W8A8_NZ`），联合预设记为 **`S6`**。

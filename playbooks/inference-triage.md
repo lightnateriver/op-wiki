@@ -19,6 +19,7 @@ sources:
   - cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-hybrid-opt.md
   - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md
+  - cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md
 ---
 
 # 推理延迟与吞吐排查决策树
@@ -50,7 +51,7 @@ sources:
 | **昇腾 NPU 开 `TASK_QUEUE_ENABLE=2` 后特定形状显存暴涨 `+6–15 GiB` 并跨请求 OOM + `SIGABRT`** | 对比 `torch.npu.max_memory_reserved()` 与 `npu-smi` 物理 HBM，检查是否向动态分配回退路径透传了 `lag=0` 无同步发射或通信缓冲池无限缓存多形状 | **异步队列堆积撑爆 PyTorch 缓存池、饿死底层 `NPUWorkspaceAllocator`（`memory-cap`）** | **L2**：仅静态池快路径用 `lag=0`，动态回退强制 `lag>=1`；多形状池加 LRU 上限；超长负载分级卸载文本编码器。见 [NPU SP 队列限流与显存治理](../wiki/inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) |
 | **单卡微基准算子显著提速（如 `1.26×`），或单卡开次流并发另一模块后，端到端无收益甚至反慢** | 在 `msprof`/`nsys` 跨卡时间轴看该核是否落入通信阴影，以及同卡 AI Core/SM 是否已被主任务打满 | **非关键路径优化被通信掩盖** 或 **单卡满载次流硬件核争抢（实测 910B3 AudioDecode 慢 `12.4×`）** | **L2/L3**：先定位跨卡关键路径再改核；满载卡优先重叠纯 Host CPU 线程而非再启设备次流。见 [910B 屋顶线与反例](../cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md) |
 | **昇腾自定义量化核零报错零 NaN 但小块/异形静默出乱码，或换形状后 75% 用例回退慢路径** | 用真实 shape + `±40.0` 尾部 padding 投毒单测扫 `wl=0..4095`、`sb=8/16/32` 与 `S1!=S2`；核对 `copy_ubuf_to_ubuf` 后是否缺 `pipe_barrier(PIPE_V)` 及尾块 padding `scOrig` 清零 | **Ascend C UB 流水线缺栅栏竞态 / K-Group 尾块尺度污染 / 形状准入过严回退慢路径** | **L3**：先过投毒单测再进整网，并用魔数尾掩码解锁全形状快路径。见 [910B INT8-PV 与 Ascend C 算子开发](../wiki/inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) |
-| **910C Dual-DP（`DP>=2`）正式窗口出现单次 10+ s 尖刺、新解码图桶未生效，或 `enable_fused_mc2=3` 长短混跑早停偏高** | 核查预热并发是否低于 `max(C, dp_size*4)`、配置中是否残留废弃 `cudagraph_capture_sizes`，及混合 16K chunked prefill（`ignore_eos=False`）下的 `early_eos` 比例 | **Dual-DP 欠并发预热致 `ArgSort` rank 冷编译 / 旧字段静默钳制新图桶 / `MC2=3` 混合 16K 早停边界** | **L2/L3**：强制全并发预热；删除废弃 `cudagraph_capture_sizes`；按负载核查 `MC2=3` 早停率（`8.8%–26.5%` vs `MC2=0` `0.00%`）。见 [910C 档案](../wiki/hardware/ascend-910c.md) 与 [Round 5 复盘](../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r5-hybrid-opt.md) |
+| **910C Dual-DP（`DP>=2`）正式窗口出现单次 10+ s 尖刺、新解码图桶未生效，或 `enable_fused_mc2=3` 长短混跑早停偏高 / Hybrid `ITL P99` 难破 `200 ms`** | 核查预热并发是否低于 `max(C, dp_size*4)`、配置中是否残留废弃 `cudagraph_capture_sizes`，及混合 chunked prefill 下 `MAX_NUM_BATCHED_TOKENS` 窗长与 `early_eos` 比例 | **Dual-DP 欠并发预热致 `ArgSort` rank 冷编译 / 旧字段静默钳制新图桶 / `MC2=3 + MB=4096` 早停（`11.8%–23.5%`）与 Hybrid 物理底限（`205.9–233.0 ms`）** | **L2/L3**：强制全并发预热；删除废弃 `cudagraph_capture_sizes`；将 `MB` 降至 **`2048`**（`0.5/1.0/3.0 QPS` `0.00%` eos，`ITL P99 -39%..-48%`）或 opt-in `VLLM_ASCEND_QWEN4_DECODE_ONLY_MC2=1`（全 QPS `0.00%` eos，`-7%..-12%` 吞吐）；严格 `<200 ms` `ITL P99` 切 PD 分离。见 [910C 档案](../wiki/hardware/ascend-910c.md) 与 [Round 6 复盘](../cases/2026-12-11-qwen4-35b-a3b-ascend-910c-r6-hybrid-opt.md) |
 
 ## 2. 二分排查步骤
 
