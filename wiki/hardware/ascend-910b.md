@@ -16,6 +16,7 @@ sources:
   - cases/2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md
   - cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md
   - cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md
+  - cases/2026-12-11-ascend-910b1-1p1d-decode-baseline-ablation.md
 ---
 
 # Ascend 910B 硬件约束档案
@@ -49,9 +50,13 @@ sources:
   - **有效降通信手段**：① All-to-All 前对 Q/K 做 block-128 INT8 量化并将 per-block scale 打包至张量尾部扩展行（仅增 `+0.19%` 负载），单请求直接消除 **2,000 次**小集合通信；② 3 段头切分流水（如 `(2,3,2)` 替代 `(5,2)`）缩短首/尾段暴露通信（实测首段 `A2A(K0)` 暴露由 `33.7 → 15.2 ms/step`）。
 - **`HCCL_OP_EXPANSION_MODE=AIV` vs `SDMA` 权衡（实测确认）**：开启 `AIV` 通信在纯 DiT 阶段省 `-0.391 s`，但与并发 50 层 VLM 文本编码争抢 40 个 AIV 核导致 Text 阶段反慢 **`+0.205 s`**；搭配异步流水切回默认 **SDMA** 可获净收益且零算力争抢。
 - **同机 8 卡 TDP / 温控频差偏斜（实测确认）**：长时满载下同机 8 卡存在约 `±1.5%`（`~34 ms/step`）实际频率差，导致集合通信被最慢卡钉住；节点标定非均匀序列切分可将最慢卡单步从 `2,363 → 2,329 ms`，跨机部署时退回均分（省 `1.06 GiB`，需注意 `M` 维变化带来的微小 BF16 舍入轨迹偏移）。
+- **8×910B1（64 GiB，全互联 HCCS）1P1D 部署通信边界（实测确认）**：`npu-smi info -t topo` 确认为机内 8 卡全互联 HCCS 时，1P1D 中跨实例 P→D KV 传输走独立传输层 RoCE，**切忌在启动脚本中保留 `HCCL_INTRA_ROCE_ENABLE=1`** 压制机内 TP4 HCCS 集合通信（与 `HCCL_OP_EXPANSION_MODE=AIV` 等 5 项打包启用后，`16K×C32` TPOT 再降 `-8.5% ~ -12.3%`，联合收益边界详见对应 L4 案例）。
 
 ## 4. 执行模型、图捕获、资源并发与 Host 耦合特征
 - 推理图优化主要涉及 **ACL Graph / GE 图模式 / CANN 算子融合**，注意动态 shape 触发图重编译或回退，以及落回 **AICPU** 导致的整条流水线同步阻塞。
+- **vLLM-Ascend Decode 整图捕获与 `TASK_QUEUE_ENABLE=2` 冲突（910B1 / CANN 9.3.0 / `torch_npu 2.10.0.post7` 实测确认）**：
+  - 40 层混合 GDN/稀疏 Attention 在 `PIECEWISE` 下切出 80+ 碎片图受 Launch 墙主导；单变量切 `FULL_DECODE_ONLY`（且 `cudagraph_capture_sizes` 覆盖 `max_num_seqs × (1 + num_speculative_tokens)`）后，`16K×C32` TPOT 由 `105.50 → 18.84 ms`（`-82.1%`, 仅 `+0.21 GiB` HBM）。
+  - 在该栈下开启 `TASK_QUEUE_ENABLE=2` 与 PTA `FULL_DECODE_ONLY` Graph Capture 冲突导致捕获失败，必须保持 `TASK_QUEUE_ENABLE=1`。
 - **严防 `leaf_level` CPU Offload 吞噬算力（910B3 实测）**：50 层 VLM 文本编码器逐层 CPU offload 时，Profiler 实测 **`83.6%`（`3,252 ms`）** 耗在 H2D 搬运空等（纯计算仅 `384 ms`）；常驻 NPU 后压缩至 `~1.0 s`（代价 `~8.5 GiB/卡`，超长序列/多参考高显存负载按需卸载 Text 编码器防 OOM）。
 - **请求级 NPU 缓存消除 Host 空隙**：将每步重复的 RoPE / Span / 校验逻辑与隐式 NPU-CPU 同步移至请求级 NPU 缓存，可将 8 卡 `Free` 空隙由 `22–30 ms/step` 压至 **`1.5–2.8 ms/step`（`0.09%`）**。
 - **单卡次流争抢反例 vs 纯 CPU 后台线程重叠**：
@@ -68,8 +73,8 @@ sources:
   - **显存与进程观测口径**：driver 物理 HBM、PyTorch `allocated/reserved`（盯防 `reserved` 接近上限饿死 `NPUWorkspaceAllocator`）与进程 `RSS/PSS` 需各自独立核对，worker 退出后非零驱动基线不自动等于显存泄露；不依赖 CUDA 的通用排空与 OOM 诊断见 [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md)。
 
 ## 6. 关联实证案例与技术页
-- 多步消融实证：[多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md) · [8×Ascend 910B3 多模态音视频扩散推理全链路消融与全形状泛化复盘](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md) · [8×Ascend 910B3 长序列稠密扩散屋顶线与无收益/回滚尝试复盘](../../cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md)
+- 多步消融实证：[多模态扩散推理的并行、显存、通信与流式解码多步复盘](../../cases/2026-12-08-multimodal-diffusion-multihardware-ablation.md) · [8×Ascend 910B3 多模态音视频扩散推理全链路消融与全形状泛化复盘](../../cases/2026-12-09-ascend-910b3-multimodal-dit-av-inference-ablation.md) · [8×Ascend 910B3 长序列稠密扩散屋顶线与无收益/回滚尝试复盘](../../cases/2026-12-09-ascend-910b3-dit-roofline-and-no-gain-attempts.md) · [8×Ascend 910B1 1P1D 分离解码基线多步消融复盘](../../cases/2026-12-11-ascend-910b1-1p1d-decode-baseline-ablation.md)
 - 算子/GEMM/测量案例：[Ascend 三平台 W8A8 GEMM 边界](../../cases/2026-12-11-ascend-w8a8-gemm-three-platform-boundaries.md) · [Ascend 融合算子数值合同与消费者消融](../../cases/2026-12-11-ascend-operator-fusion-numerics-and-consumer-ablation.md) · [Ascend 图捕获与异步生命周期验收](../../cases/2026-12-11-ascend-graph-layout-and-async-lifetime.md) · [Ascend 性能测量与工具边界反例](../../cases/2026-12-11-ascend-measurement-profiling-and-no-gain.md)
-- 关联技术页：[Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](../inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) · [Ascend NPU SP 量化 All-to-All 流水、异步队列限流与显存治理](../inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) · [Ascend 三平台 W8A8 GEMM 布局与分派](../inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) · [Ascend 融合算子数值合同与生命周期](../inference/npu-ascend-operator-numerics-and-async-contracts.md) · [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md) · [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)（910B 迁移为 `hypothesis`） · [视频重编码编码器与 x264 档位选择](../data-pipeline/video-encode-codec-and-x264-pareto.md)
+- 关联技术页：[Ascend 910B 稠密 INT8-PV Attention、全形状泛化与 Ascend C 算子开发](../inference/npu-ascend-910b-int8-pv-attention-and-kernel-fusion.md) · [Ascend NPU SP 量化 All-to-All 流水、异步队列限流与显存治理](../inference/npu-ascend-sp-quanta2a-comm-overlap-and-memory.md) · [Ascend 910B vLLM-Ascend 1P1D 解码全图捕获、MTP 档位与 HCCS 调优](../inference/npu-ascend-vllm-pd-decode-graph-and-hccs.md) · [Ascend 三平台 W8A8 GEMM 布局与分派](../inference/npu-ascend-w8a8-gemm-layout-and-dispatch.md) · [Ascend 融合算子数值合同与生命周期](../inference/npu-ascend-operator-numerics-and-async-contracts.md) · [Ascend 性能测量与工具边界](../system/npu-performance-measurement-and-evidence.md) · [扩散容量与测量](../inference/diffusion-capacity-and-measurement.md) · [扩散 packed 通信与分片输出](../inference/diffusion-packed-communication-and-sharded-output.md)（910B 迁移为 `hypothesis`） · [视频重编码编码器与 x264 档位选择](../data-pipeline/video-encode-codec-and-x264-pareto.md)
 - 精确筛选命令：`python scripts/query_kb.py --chip 910b`
 - 查无收益反例：`python scripts/query_kb.py --chip 910b --outcome no-gain`
